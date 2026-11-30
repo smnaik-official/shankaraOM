@@ -57,7 +57,7 @@ Copy the template and verify the MongoDB Atlas connection:
 ```bash
 cp server/.env.example server/.env
 ```
-Default connection string:
+Example `server/.env` configuration (see `server/.env.example`):
 ```
 PORT=5000
 MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/shankara_admin_db?retryWrites=true&w=majority

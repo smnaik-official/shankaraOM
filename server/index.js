@@ -13,7 +13,7 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb+srv://<username>:<password>@<cluster>.mongodb.net/shankara_admin_db?retryWrites=true&w=majority';
+const MONGODB_URI = process.env.MONGODB_URI;
 const DB_NAME = process.env.DB_NAME || 'shankara_admin_db';
 
 // Middleware
@@ -26,9 +26,10 @@ let db = null;
 let connectPromise = null;
 let hasSeeded = false;
 
-const clusterHost = MONGODB_URI.includes('@')
-  ? MONGODB_URI.split('@')[1].split('/')[0]
-  : 'shankaraom.2nepkoh.mongodb.net';
+const clusterHost =
+  MONGODB_URI && MONGODB_URI.includes('@')
+    ? MONGODB_URI.split('@')[1].split('/')[0]
+    : 'not-configured';
 
 let connectionStatus = {
   connected: false,
@@ -55,6 +56,13 @@ async function seedCollections(database) {
 
 // Connect to MongoDB Atlas
 async function initMongo() {
+  if (!MONGODB_URI) {
+    connectionStatus.connected = false;
+    connectionStatus.error = 'MONGODB_URI environment variable is not configured';
+    console.error('[MongoDB] Missing required MONGODB_URI environment variable.');
+    return;
+  }
+
   let client = null;
   try {
     console.log(`[MongoDB] Connecting to Atlas (${clusterHost})...`);

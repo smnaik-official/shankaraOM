@@ -1,6 +1,17 @@
+import dotenv from 'dotenv';
 import { MongoClient } from 'mongodb';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
-const uri = 'mongodb+srv://<username>:<password>@<cluster>.mongodb.net/shankara_admin_db?retryWrites=true&w=majority';
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+dotenv.config({ path: path.join(__dirname, '.env') });
+
+const uri = process.env.MONGODB_URI;
+if (!uri) {
+  console.error('Missing MONGODB_URI in server/.env or environment variables.');
+  process.exit(1);
+}
 
 async function testConnection() {
   const client = new MongoClient(uri);
