@@ -515,6 +515,13 @@ const InvoiceList: React.FC = () => {
       }
     }
 
+    const normalizedItems = items
+      .filter((it) => it.desc.trim())
+      .map((it) => ({
+        ...it,
+        sac: nextType === 'COMPANY' ? (it.sac?.trim() || '998361') : undefined,
+      }));
+
     const updatedInvoices = invoices.map((inv) =>
       inv.id === editingInvoice.id && inv.type === editingInvoice.type
         ? ({
@@ -525,7 +532,7 @@ const InvoiceList: React.FC = () => {
             type: nextType,
             status: nextStatus,
             paidAmount: nextPaidAmount,
-            items: items.filter((it) => it.desc.trim()),
+            items: normalizedItems,
             subtotal,
             gst: taxes.totalGst,
             cgst: taxes.cgst,
@@ -584,7 +591,7 @@ const InvoiceList: React.FC = () => {
       frequency: 'Monthly',
       dayOfMonth: 1,
       isActive: true,
-      items: [{ id: '1', desc: 'Monthly Retainer Services', units: 1, rate: 25000, sac: '998311' }],
+      items: [{ id: '1', desc: 'Monthly Retainer Services', units: 1, rate: 25000, sac: '998361' }],
       notes: 'Monthly recurring retainer invoice.',
     });
     setTemplateError(null);
@@ -621,12 +628,19 @@ const InvoiceList: React.FC = () => {
       return;
     }
 
-    const subtotal = items.reduce((sum, it) => sum + (it.units || 1) * (it.rate || 0), 0);
+    const nextTemplateType = templateForm.type || 'COMPANY';
+    const normalizedItems = items
+      .filter((it) => it.desc.trim())
+      .map((it) => ({
+        ...it,
+        sac: nextTemplateType === 'COMPANY' ? (it.sac?.trim() || '998361') : undefined,
+      }));
+    const subtotal = normalizedItems.reduce((sum, it) => sum + (it.units || 1) * (it.rate || 0), 0);
     const matchedClient = clients.find((c) => c.name.toLowerCase() === templateForm.clientName?.toLowerCase());
     const isInterState = templateForm.isInterState !== undefined 
       ? templateForm.isInterState 
       : !isKarnatakaLocation(matchedClient);
-    const taxes = calculateTaxes(subtotal, templateForm.type || 'COMPANY', isInterState);
+    const taxes = calculateTaxes(subtotal, nextTemplateType, isInterState);
     const gst = taxes.totalGst;
     const total = taxes.total;
 
@@ -637,10 +651,10 @@ const InvoiceList: React.FC = () => {
               ...t,
               title: templateForm.title!.trim(),
               clientName: templateForm.clientName!.trim(),
-              type: templateForm.type || 'COMPANY',
+              type: nextTemplateType,
               frequency: templateForm.frequency || 'Monthly',
               dayOfMonth: Number(templateForm.dayOfMonth) || 1,
-              items: items,
+              items: normalizedItems,
               subtotal,
               gst,
               cgst: taxes.cgst,
@@ -661,10 +675,10 @@ const InvoiceList: React.FC = () => {
         id: `rec-inv-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
         title: templateForm.title!.trim(),
         clientName: templateForm.clientName!.trim(),
-        type: templateForm.type || 'COMPANY',
+        type: nextTemplateType,
         frequency: templateForm.frequency || 'Monthly',
         dayOfMonth: Number(templateForm.dayOfMonth) || 1,
-        items: items,
+        items: normalizedItems,
         subtotal,
         gst,
         cgst: taxes.cgst,
@@ -714,7 +728,7 @@ const InvoiceList: React.FC = () => {
           ? targetInvoice.items.map((it, idx) => ({
               id: String(idx + 1),
               desc: `Credit Adjustment: ${it.desc}`,
-              sac: it.sac || '998311',
+              sac: targetInvoice.type === 'COMPANY' ? (it.sac || '998361') : undefined,
               units: it.units || 1,
               rate: it.rate || 0,
             }))
@@ -722,7 +736,7 @@ const InvoiceList: React.FC = () => {
               {
                 id: '1',
                 desc: `Credit adjustment against invoice #${targetInvoice.id}`,
-                sac: '998311',
+                sac: targetInvoice.type === 'COMPANY' ? '998361' : undefined,
                 units: 1,
                 rate: targetInvoice.subtotal || targetInvoice.amount,
               },
@@ -766,7 +780,7 @@ const InvoiceList: React.FC = () => {
           ? inv.items.map((it, idx) => ({
               id: String(idx + 1),
               desc: `Credit Adjustment: ${it.desc}`,
-              sac: it.sac || '998311',
+              sac: inv.type === 'COMPANY' ? (it.sac || '998361') : undefined,
               units: it.units || 1,
               rate: it.rate || 0,
             }))
@@ -774,7 +788,7 @@ const InvoiceList: React.FC = () => {
               {
                 id: '1',
                 desc: `Credit adjustment against invoice #${inv.id}`,
-                sac: '998311',
+                sac: inv.type === 'COMPANY' ? '998361' : undefined,
                 units: 1,
                 rate: inv.subtotal || inv.amount,
               },
@@ -1279,7 +1293,6 @@ const InvoiceList: React.FC = () => {
                     <th className="py-3.5 px-4 whitespace-nowrap">Date</th>
                     <th className="py-3.5 px-4">Client Name</th>
                     <th className="py-3.5 px-4 whitespace-nowrap">Amount</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Invoice Type</th>
                     <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
                     <th className="py-3.5 px-4 text-right whitespace-nowrap">Actions</th>
                   </tr>
@@ -1288,8 +1301,6 @@ const InvoiceList: React.FC = () => {
                   {filteredInvoices.map((inv) => {
                     const paidAmt = getInvoicePaidAmount(inv);
                     const balanceAmt = getInvoiceBalance(inv);
-                    const canRecordPayment =
-                      inv.status === 'Pending' || inv.status === 'Overdue' || inv.status === 'Partially Paid';
 
                     return (
                     <tr key={`${inv.type}-${inv.id}`} className="hover:bg-indigo-50/20 transition-colors">
@@ -1323,56 +1334,30 @@ const InvoiceList: React.FC = () => {
                         )}
                       </td>
 
-                      {/* 5. Invoice Type */}
+                      {/* 5. Option to change Status (Paid/Partially Paid/Pending/Hold/Cancelled) */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span
-                          className={`px-2.5 py-1 text-xs rounded-full font-medium inline-block ${
-                            inv.type === 'COMPANY'
-                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                              : 'bg-purple-50 text-purple-700 border border-purple-200'
+                        <select
+                          value={inv.status}
+                          onChange={(e) => handleStatusChange(inv, e.target.value as Invoice['status'])}
+                          className={`text-xs font-semibold px-2.5 py-1 rounded-lg border cursor-pointer focus:outline-none focus:ring-2 focus:ring-offset-1 transition-all ${
+                            inv.status === 'Paid'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 focus:ring-emerald-400'
+                              : inv.status === 'Partially Paid'
+                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200 focus:ring-indigo-400'
+                              : inv.status === 'Pending'
+                              ? 'bg-amber-50 text-amber-700 border-amber-200 focus:ring-amber-400'
+                              : inv.status === 'Hold'
+                              ? 'bg-blue-50 text-blue-700 border-blue-200 focus:ring-blue-400'
+                              : 'bg-rose-50 text-rose-700 border-rose-200 focus:ring-rose-400'
                           }`}
+                          title="Click to change status"
                         >
-                          {inv.type === 'COMPANY' ? 'Company' : 'Personal'}
-                        </span>
-                      </td>
-
-                      {/* 6. Option to change Status (Paid/Partially Paid/Pending/Hold/Cancelled) */}
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <select
-                            value={inv.status}
-                            onChange={(e) => handleStatusChange(inv, e.target.value as Invoice['status'])}
-                            className={`text-xs font-semibold px-2.5 py-1 rounded-lg border cursor-pointer focus:outline-none focus:ring-2 focus:ring-offset-1 transition-all ${
-                              inv.status === 'Paid'
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 focus:ring-emerald-400'
-                                : inv.status === 'Partially Paid'
-                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200 focus:ring-indigo-400'
-                                : inv.status === 'Pending'
-                                ? 'bg-amber-50 text-amber-700 border-amber-200 focus:ring-amber-400'
-                                : inv.status === 'Hold'
-                                ? 'bg-blue-50 text-blue-700 border-blue-200 focus:ring-blue-400'
-                                : 'bg-rose-50 text-rose-700 border-rose-200 focus:ring-rose-400'
-                            }`}
-                            title="Click to change status"
-                          >
-                            <option value="Paid">Paid</option>
-                            <option value="Partially Paid">Partially Paid</option>
-                            <option value="Pending">Pending</option>
-                            <option value="Hold">Hold</option>
-                            <option value="Cancelled">Cancelled</option>
-                          </select>
-                          {canRecordPayment && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenPaymentModal(inv)}
-                              className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition-colors flex items-center gap-0.5"
-                              title="Record partial or installment payment"
-                            >
-                              <IndianRupee className="w-3 h-3" />
-                              <span className="hidden xl:inline">Pay</span>
-                            </button>
-                          )}
-                        </div>
+                          <option value="Paid">Paid</option>
+                          <option value="Partially Paid">Partially Paid</option>
+                          <option value="Pending">Pending</option>
+                          <option value="Hold">Hold</option>
+                          <option value="Cancelled">Cancelled</option>
+                        </select>
                       </td>
 
                       {/* 7. Actions: Edit Option, Download PDF option, Delete Option */}
@@ -1424,7 +1409,7 @@ const InvoiceList: React.FC = () => {
 
                   {filteredInvoices.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-gray-500">
+                      <td colSpan={6} className="py-12 text-center text-gray-500">
                         <div className="max-w-xs mx-auto space-y-2">
                           <FileText className="w-8 h-8 mx-auto text-gray-300" />
                           <p className="font-heading font-semibold text-gray-700">No invoices found</p>
@@ -2064,7 +2049,13 @@ const InvoiceList: React.FC = () => {
                     onClick={() => {
                       const next = [
                         ...(editInvoiceForm.items || []),
-                        { id: String(Date.now()), desc: '', sac: '998311', units: 1, rate: 0 },
+                        {
+                          id: String(Date.now()),
+                          desc: '',
+                          sac: (editInvoiceForm.type || 'COMPANY') === 'COMPANY' ? '998361' : undefined,
+                          units: 1,
+                          rate: 0,
+                        },
                       ];
                       setEditInvoiceForm({ ...editInvoiceForm, items: next });
                     }}
@@ -2081,7 +2072,9 @@ const InvoiceList: React.FC = () => {
                       <thead>
                         <tr className="bg-gray-100/70 border-b border-gray-200 text-[11px] font-heading font-semibold text-gray-600 uppercase tracking-wider">
                           <th className="py-2.5 px-3 min-w-[240px]">Description</th>
-                          <th className="py-2.5 px-2.5 w-24 text-center">SAC Code</th>
+                          {(editInvoiceForm.type || 'COMPANY') === 'COMPANY' && (
+                            <th className="py-2.5 px-2.5 w-24 text-center">SSC Code</th>
+                          )}
                           <th className="py-2.5 px-2.5 w-20 text-center">Units</th>
                           <th className="py-2.5 px-2.5 w-32 text-right">Rate (₹)</th>
                           <th className="py-2.5 px-3 w-32 text-right">Amount (₹)</th>
@@ -2106,20 +2099,22 @@ const InvoiceList: React.FC = () => {
                               />
                             </td>
 
-                            {/* SAC */}
-                            <td className="p-2">
-                              <input
-                                type="text"
-                                placeholder="998311"
-                                value={it.sac || ''}
-                                onChange={(e) => {
-                                  const next = [...(editInvoiceForm.items || [])];
-                                  next[idx].sac = e.target.value;
-                                  setEditInvoiceForm({ ...editInvoiceForm, items: next });
-                                }}
-                                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs text-gray-900 bg-white font-mono text-center focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                              />
-                            </td>
+                            {/* SSC */}
+                            {(editInvoiceForm.type || 'COMPANY') === 'COMPANY' && (
+                              <td className="p-2">
+                                <input
+                                  type="text"
+                                  placeholder="998361"
+                                  value={it.sac || ''}
+                                  onChange={(e) => {
+                                    const next = [...(editInvoiceForm.items || [])];
+                                    next[idx].sac = e.target.value;
+                                    setEditInvoiceForm({ ...editInvoiceForm, items: next });
+                                  }}
+                                  className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs text-gray-900 bg-white font-mono text-center focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                />
+                              </td>
+                            )}
 
                             {/* Units */}
                             <td className="p-2">
@@ -2451,7 +2446,13 @@ const InvoiceList: React.FC = () => {
                         ...creditNoteForm,
                         items: [
                           ...items,
-                          { id: `item-${Date.now()}`, desc: 'Credit Adjustment', units: 1, rate: 0, sac: '998311' },
+                          {
+                            id: `item-${Date.now()}`,
+                            desc: 'Credit Adjustment',
+                            units: 1,
+                            rate: 0,
+                            sac: (creditNoteForm.type || 'COMPANY') === 'COMPANY' ? '998361' : undefined,
+                          },
                         ],
                       });
                     }}
@@ -2468,7 +2469,9 @@ const InvoiceList: React.FC = () => {
                       <thead>
                         <tr className="bg-gray-100/70 border-b border-gray-200 text-[11px] font-heading font-semibold text-gray-600 uppercase tracking-wider">
                           <th className="py-2.5 px-3 min-w-[240px]">Credit Description</th>
-                          <th className="py-2.5 px-2.5 w-24 text-center">SAC Code</th>
+                          {(creditNoteForm.type || 'COMPANY') === 'COMPANY' && (
+                            <th className="py-2.5 px-2.5 w-24 text-center">SSC Code</th>
+                          )}
                           <th className="py-2.5 px-2.5 w-20 text-center">Units</th>
                           <th className="py-2.5 px-2.5 w-32 text-right">Credit Rate (₹)</th>
                           <th className="py-2.5 px-3 w-32 text-right">Credit Amount (₹)</th>
@@ -2493,20 +2496,22 @@ const InvoiceList: React.FC = () => {
                               />
                             </td>
 
-                            {/* SAC */}
-                            <td className="p-2">
-                              <input
-                                type="text"
-                                placeholder="998311"
-                                value={it.sac || ''}
-                                onChange={(e) => {
-                                  const next = [...(creditNoteForm.items || [])];
-                                  next[idx].sac = e.target.value;
-                                  setCreditNoteForm({ ...creditNoteForm, items: next });
-                                }}
-                                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs text-gray-900 bg-white font-mono text-center focus:outline-none focus:ring-2 focus:ring-rose-500"
-                              />
-                            </td>
+                            {/* SSC */}
+                            {(creditNoteForm.type || 'COMPANY') === 'COMPANY' && (
+                              <td className="p-2">
+                                <input
+                                  type="text"
+                                  placeholder="998361"
+                                  value={it.sac || ''}
+                                  onChange={(e) => {
+                                    const next = [...(creditNoteForm.items || [])];
+                                    next[idx].sac = e.target.value;
+                                    setCreditNoteForm({ ...creditNoteForm, items: next });
+                                  }}
+                                  className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs text-gray-900 bg-white font-mono text-center focus:outline-none focus:ring-2 focus:ring-rose-500"
+                                />
+                              </td>
+                            )}
 
                             {/* Units */}
                             <td className="p-2">
@@ -2806,7 +2811,13 @@ const InvoiceList: React.FC = () => {
                         ...templateForm,
                         items: [
                           ...items,
-                          { id: `item-${Date.now()}`, desc: '', units: 1, rate: 0, sac: '998311' },
+                          {
+                            id: `item-${Date.now()}`,
+                            desc: '',
+                            units: 1,
+                            rate: 0,
+                            sac: (templateForm.type || 'COMPANY') === 'COMPANY' ? '998361' : undefined,
+                          },
                         ],
                       });
                     }}
@@ -2822,7 +2833,9 @@ const InvoiceList: React.FC = () => {
                       <thead>
                         <tr className="bg-gray-100/70 border-b border-gray-200 text-[11px] font-heading font-semibold text-gray-600 uppercase tracking-wider">
                           <th className="py-2.5 px-3 min-w-[240px]">Description</th>
-                          <th className="py-2.5 px-2.5 w-24 text-center">SAC Code</th>
+                          {(templateForm.type || 'COMPANY') === 'COMPANY' && (
+                            <th className="py-2.5 px-2.5 w-24 text-center">SSC Code</th>
+                          )}
                           <th className="py-2.5 px-2.5 w-20 text-center">Units</th>
                           <th className="py-2.5 px-2.5 w-32 text-right">Rate (₹)</th>
                           <th className="py-2.5 px-3 w-32 text-right">Amount (₹)</th>
@@ -2845,19 +2858,21 @@ const InvoiceList: React.FC = () => {
                                 className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                               />
                             </td>
-                            <td className="p-2">
-                              <input
-                                type="text"
-                                placeholder="998311"
-                                value={it.sac || ''}
-                                onChange={(e) => {
-                                  const next = [...(templateForm.items || [])];
-                                  next[idx].sac = e.target.value;
-                                  setTemplateForm({ ...templateForm, items: next });
-                                }}
-                                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs text-gray-900 bg-white font-mono text-center focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                              />
-                            </td>
+                            {(templateForm.type || 'COMPANY') === 'COMPANY' && (
+                              <td className="p-2">
+                                <input
+                                  type="text"
+                                  placeholder="998361"
+                                  value={it.sac || ''}
+                                  onChange={(e) => {
+                                    const next = [...(templateForm.items || [])];
+                                    next[idx].sac = e.target.value;
+                                    setTemplateForm({ ...templateForm, items: next });
+                                  }}
+                                  className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs text-gray-900 bg-white font-mono text-center focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                />
+                              </td>
+                            )}
                             <td className="p-2">
                               <input
                                 type="number"

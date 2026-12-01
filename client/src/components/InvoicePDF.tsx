@@ -179,7 +179,7 @@ const styles = StyleSheet.create({
     borderBottomColor: '#000000',
     backgroundColor: '#ffffff',
     height: 20,
-    alignItems: 'center',
+    alignItems: 'stretch',
   },
   tableHeaderCol: {
     fontFamily: 'Helvetica-Bold',
@@ -192,25 +192,32 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#000000',
     minHeight: 19,
-    alignItems: 'center',
+    alignItems: 'stretch',
+  },
+  tableRowLast: {
+    flexDirection: 'row',
+    minHeight: 19,
+    alignItems: 'stretch',
   },
   tableCell: {
     fontSize: 8.5,
     color: '#000000',
   },
 
-  // Column Widths
+  // Column Widths (View cell containers so vertical dividers run continuously edge-to-edge)
   colCol1: {
     width: '14%',
     borderRightWidth: 1,
     borderRightColor: '#000000',
-    textAlign: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
     paddingVertical: 3,
   },
   colDesc: {
     width: '50%',
     borderRightWidth: 1,
     borderRightColor: '#000000',
+    justifyContent: 'center',
     paddingLeft: 8,
     paddingRight: 6,
     paddingVertical: 3,
@@ -219,22 +226,40 @@ const styles = StyleSheet.create({
     width: '10%',
     borderRightWidth: 1,
     borderRightColor: '#000000',
-    textAlign: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
     paddingVertical: 3,
   },
   colRate: {
     width: '13%',
     borderRightWidth: 1,
     borderRightColor: '#000000',
-    textAlign: 'right',
+    justifyContent: 'center',
+    alignItems: 'flex-end',
     paddingRight: 6,
     paddingVertical: 3,
   },
   colAmount: {
     width: '13%',
-    textAlign: 'right',
+    justifyContent: 'center',
+    alignItems: 'flex-end',
     paddingRight: 6,
     paddingVertical: 3,
+  },
+  colCol1Text: {
+    textAlign: 'center',
+  },
+  colDescText: {
+    textAlign: 'left',
+  },
+  colUnitsText: {
+    textAlign: 'center',
+  },
+  colRateText: {
+    textAlign: 'right',
+  },
+  colAmountText: {
+    textAlign: 'right',
   },
 
   // Bottom Section: Split Payment Details (Left) + Subtotal/Taxes (Right)
@@ -293,7 +318,7 @@ const styles = StyleSheet.create({
     objectFit: 'contain',
   },
 
-  // Right: Sub Total, Taxes, Total Table
+  // Right: Sub Total, Taxes, Total Table (23/36 = 63.89% label, 13/36 = 36.11% value aligns divider under RATE | AMOUNT)
   totalsTableArea: {
     width: '36%',
     borderLeftWidth: 1,
@@ -307,34 +332,40 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#000000',
     height: 18,
-    alignItems: 'center',
+    alignItems: 'stretch',
   },
   totalRowFinal: {
     flexDirection: 'row',
     height: 20,
-    alignItems: 'center',
+    alignItems: 'stretch',
   },
-  totalLabelCell: {
-    width: '55%',
+  totalLabelCol: {
+    width: '63.89%',
     borderRightWidth: 1,
     borderRightColor: '#000000',
-    textAlign: 'right',
+    justifyContent: 'center',
+    alignItems: 'flex-end',
     paddingRight: 6,
+  },
+  totalLabelText: {
+    textAlign: 'right',
     fontSize: 8,
     fontFamily: 'Helvetica-Bold',
     color: '#000000',
   },
-  totalValueCell: {
-    width: '45%',
-    textAlign: 'right',
+  totalValueCol: {
+    width: '36.11%',
+    justifyContent: 'center',
+    alignItems: 'flex-end',
     paddingRight: 6,
+  },
+  totalValueText: {
+    textAlign: 'right',
     fontSize: 8,
     color: '#000000',
   },
-  totalValueCellBold: {
-    width: '45%',
+  totalValueTextBold: {
     textAlign: 'right',
-    paddingRight: 6,
     fontSize: 8.5,
     fontFamily: 'Helvetica-Bold',
     color: '#000000',
@@ -549,44 +580,80 @@ export const InvoicePDF = ({
         <View style={styles.tableContainer}>
           {/* Header Row: SL # for personal non-GST vs SSC CODE for company */}
           <View style={styles.tableHeaderRow}>
-            <Text style={[styles.colCol1, styles.tableHeaderCol]}>
-              {isPersonal ? 'SL #' : 'SSC CODE'}
-            </Text>
-            <Text style={[styles.colDesc, styles.tableHeaderCol]}>DESCRIPTION OF SERVICES</Text>
-            <Text style={[styles.colUnits, styles.tableHeaderCol]}>UNITS</Text>
-            <Text style={[styles.colRate, styles.tableHeaderCol]}>RATE</Text>
-            <Text style={[styles.colAmount, styles.tableHeaderCol]}>AMOUNT</Text>
+            <View style={styles.colCol1}>
+              <Text style={styles.tableHeaderCol}>
+                {isPersonal ? 'SL #' : 'SSC CODE'}
+              </Text>
+            </View>
+            <View style={styles.colDesc}>
+              <Text style={styles.tableHeaderCol}>DESCRIPTION OF SERVICES</Text>
+            </View>
+            <View style={styles.colUnits}>
+              <Text style={styles.tableHeaderCol}>UNITS</Text>
+            </View>
+            <View style={styles.colRate}>
+              <Text style={styles.tableHeaderCol}>RATE</Text>
+            </View>
+            <View style={styles.colAmount}>
+              <Text style={styles.tableHeaderCol}>AMOUNT</Text>
+            </View>
           </View>
 
           {/* Items Rows */}
-          {items.map((item: any, idx: number) => (
-            <View style={styles.tableRow} key={idx}>
-              <Text style={[styles.colCol1, styles.tableCell]}>
-                {isPersonal ? idx + 1 : (item.sac || '998361')}
-              </Text>
-              <Text style={[styles.colDesc, styles.tableCell]}>
-                {item.description || item.desc}
-              </Text>
-              <Text style={[styles.colUnits, styles.tableCell]}>{item.units ?? 1}</Text>
-              <Text style={[styles.colRate, styles.tableCell]}>
-                {formatCurrencyINR(item.rate)}
-              </Text>
-              <Text style={[styles.colAmount, styles.tableCell]}>
-                {formatCurrencyINR(item.amount ?? item.units * item.rate)}
-              </Text>
-            </View>
-          ))}
+          {items.map((item: any, idx: number) => {
+            const isLastRow = emptyRows.length === 0 && idx === items.length - 1;
+            return (
+              <View style={isLastRow ? styles.tableRowLast : styles.tableRow} key={idx}>
+                <View style={styles.colCol1}>
+                  <Text style={[styles.tableCell, styles.colCol1Text]}>
+                    {isPersonal ? idx + 1 : (item.sac || '998361')}
+                  </Text>
+                </View>
+                <View style={styles.colDesc}>
+                  <Text style={[styles.tableCell, styles.colDescText]}>
+                    {item.description || item.desc}
+                  </Text>
+                </View>
+                <View style={styles.colUnits}>
+                  <Text style={[styles.tableCell, styles.colUnitsText]}>{item.units ?? 1}</Text>
+                </View>
+                <View style={styles.colRate}>
+                  <Text style={[styles.tableCell, styles.colRateText]}>
+                    {formatCurrencyINR(item.rate)}
+                  </Text>
+                </View>
+                <View style={styles.colAmount}>
+                  <Text style={[styles.tableCell, styles.colAmountText]}>
+                    {formatCurrencyINR(item.amount ?? item.units * item.rate)}
+                  </Text>
+                </View>
+              </View>
+            );
+          })}
 
           {/* Empty Fill Rows to match standard ledger height */}
-          {emptyRows.map((_, idx) => (
-            <View style={styles.tableRow} key={`empty-${idx}`}>
-              <Text style={[styles.colCol1, styles.tableCell]}> </Text>
-              <Text style={[styles.colDesc, styles.tableCell]}> </Text>
-              <Text style={[styles.colUnits, styles.tableCell]}> </Text>
-              <Text style={[styles.colRate, styles.tableCell]}> </Text>
-              <Text style={[styles.colAmount, styles.tableCell]}> </Text>
-            </View>
-          ))}
+          {emptyRows.map((_, idx) => {
+            const isLastRow = idx === emptyRows.length - 1;
+            return (
+              <View style={isLastRow ? styles.tableRowLast : styles.tableRow} key={`empty-${idx}`}>
+                <View style={styles.colCol1}>
+                  <Text style={[styles.tableCell, styles.colCol1Text]}> </Text>
+                </View>
+                <View style={styles.colDesc}>
+                  <Text style={[styles.tableCell, styles.colDescText]}> </Text>
+                </View>
+                <View style={styles.colUnits}>
+                  <Text style={[styles.tableCell, styles.colUnitsText]}> </Text>
+                </View>
+                <View style={styles.colRate}>
+                  <Text style={[styles.tableCell, styles.colRateText]}> </Text>
+                </View>
+                <View style={styles.colAmount}>
+                  <Text style={[styles.tableCell, styles.colAmountText]}> </Text>
+                </View>
+              </View>
+            );
+          })}
         </View>
 
         {/* 4. Bottom Split: Payment Details (Left) + Totals & Taxes Table (Right) */}
@@ -661,41 +728,65 @@ export const InvoicePDF = ({
           {/* Right: Sub Total, Taxes, Round Off, Total */}
           <View style={styles.totalsTableArea}>
             <View style={styles.totalRow}>
-              <Text style={styles.totalLabelCell}>SUB TOTAL</Text>
-              <Text style={styles.totalValueCellBold}>{formatCurrencyINR(subTotal)}</Text>
+              <View style={styles.totalLabelCol}>
+                <Text style={styles.totalLabelText}>SUB TOTAL</Text>
+              </View>
+              <View style={styles.totalValueCol}>
+                <Text style={styles.totalValueTextBold}>{formatCurrencyINR(subTotal)}</Text>
+              </View>
             </View>
 
             <View style={styles.totalRow}>
-              <Text style={styles.totalLabelCell}>IGST (18%)</Text>
-              <Text style={styles.totalValueCell}>
-                {isPersonal ? '-' : igst > 0 ? formatCurrencyINR(igst) : '0.00'}
-              </Text>
+              <View style={styles.totalLabelCol}>
+                <Text style={styles.totalLabelText}>IGST (18%)</Text>
+              </View>
+              <View style={styles.totalValueCol}>
+                <Text style={styles.totalValueText}>
+                  {isPersonal ? '-' : igst > 0 ? formatCurrencyINR(igst) : '0.00'}
+                </Text>
+              </View>
             </View>
 
             <View style={styles.totalRow}>
-              <Text style={styles.totalLabelCell}>CGST (9%)</Text>
-              <Text style={styles.totalValueCell}>
-                {isPersonal ? '-' : cgst > 0 ? formatCurrencyINR(cgst) : '0.00'}
-              </Text>
+              <View style={styles.totalLabelCol}>
+                <Text style={styles.totalLabelText}>CGST (9%)</Text>
+              </View>
+              <View style={styles.totalValueCol}>
+                <Text style={styles.totalValueText}>
+                  {isPersonal ? '-' : cgst > 0 ? formatCurrencyINR(cgst) : '0.00'}
+                </Text>
+              </View>
             </View>
 
             <View style={styles.totalRow}>
-              <Text style={styles.totalLabelCell}>SGST (9%)</Text>
-              <Text style={styles.totalValueCell}>
-                {isPersonal ? '-' : sgst > 0 ? formatCurrencyINR(sgst) : '0.00'}
-              </Text>
+              <View style={styles.totalLabelCol}>
+                <Text style={styles.totalLabelText}>SGST (9%)</Text>
+              </View>
+              <View style={styles.totalValueCol}>
+                <Text style={styles.totalValueText}>
+                  {isPersonal ? '-' : sgst > 0 ? formatCurrencyINR(sgst) : '0.00'}
+                </Text>
+              </View>
             </View>
 
             <View style={styles.totalRow}>
-              <Text style={styles.totalLabelCell}>Round Off</Text>
-              <Text style={styles.totalValueCell}>
-                {isPersonal ? '-' : roundOff !== 0 ? formatCurrencyINR(roundOff) : '0.00'}
-              </Text>
+              <View style={styles.totalLabelCol}>
+                <Text style={styles.totalLabelText}>Round Off</Text>
+              </View>
+              <View style={styles.totalValueCol}>
+                <Text style={styles.totalValueText}>
+                  {isPersonal ? '-' : roundOff !== 0 ? formatCurrencyINR(roundOff) : '0.00'}
+                </Text>
+              </View>
             </View>
 
             <View style={styles.totalRowFinal}>
-              <Text style={styles.totalLabelCell}>TOTAL</Text>
-              <Text style={styles.totalValueCellBold}>{formatCurrencyINR(total)}</Text>
+              <View style={styles.totalLabelCol}>
+                <Text style={styles.totalLabelText}>TOTAL</Text>
+              </View>
+              <View style={styles.totalValueCol}>
+                <Text style={styles.totalValueTextBold}>{formatCurrencyINR(total)}</Text>
+              </View>
             </View>
           </View>
         </View>

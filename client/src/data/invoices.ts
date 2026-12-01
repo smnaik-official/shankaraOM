@@ -420,7 +420,7 @@ export const generateFullInvoiceData = (inv: Invoice) => {
     clientGst: inv.type === 'COMPANY' ? (matchedClient?.gstin || '29ABICS5363G1ZY') : undefined,
     items: (inv.items && inv.items.length > 0)
       ? inv.items.map((it) => ({
-          sac: it.sac || '998361',
+          sac: inv.type === 'COMPANY' ? (it.sac || '998361') : '',
           description: it.desc,
           units: it.units,
           rate: it.rate,
@@ -482,7 +482,7 @@ export const initialCreditNotes: CreditNote[] = [
     reason: 'Post-Sale Discount / Commercial Settlement',
     type: 'COMPANY',
     items: [
-      { id: 'cn-item-1', desc: 'Commercial Discount on Performance Marketing Retainer', sac: '998311', units: 1, rate: 5000 }
+      { id: 'cn-item-1', desc: 'Commercial Discount on Performance Marketing Retainer', sac: '998361', units: 1, rate: 5000 }
     ],
     subtotal: 5000,
     gst: 900,

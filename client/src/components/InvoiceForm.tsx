@@ -37,7 +37,7 @@ const InvoiceForm: React.FC = () => {
   const [isInterStateOverride, setIsInterStateOverride] = useState<boolean | null>(null);
 
   const [items, setItems] = useState<InvoiceLineItem[]>([
-    { id: '1', desc: '', sac: '998311', units: 1, rate: 0 },
+    { id: '1', desc: '', sac: '998361', units: 1, rate: 0 },
   ]);
 
   // Refresh clients, templates, and suggested invoice number on cloud sync
@@ -80,7 +80,7 @@ const InvoiceForm: React.FC = () => {
         {
           id: '1',
           desc: descParam || '',
-          sac: '998311',
+          sac: '998361',
           units: 1,
           rate: rateParam ? Number(rateParam) : 0,
         },
@@ -129,7 +129,7 @@ const InvoiceForm: React.FC = () => {
         t.items.map((it, idx) => ({
           id: String(idx + 1),
           desc: it.desc,
-          sac: it.sac || '998311',
+          sac: t.type === 'COMPANY' ? (it.sac || '998361') : '',
           units: it.units || 1,
           rate: it.rate || 0,
         }))
@@ -141,7 +141,7 @@ const InvoiceForm: React.FC = () => {
   const handleAddItem = () => {
     setItems([
       ...items,
-      { id: String(Date.now()), desc: '', sac: '998311', units: 1, rate: 0 },
+      { id: String(Date.now()), desc: '', sac: type === 'COMPANY' ? '998361' : '', units: 1, rate: 0 },
     ]);
   };
 
@@ -191,12 +191,19 @@ const InvoiceForm: React.FC = () => {
       return;
     }
 
+    const normalizedItems = items
+      .filter((it) => it.desc.trim())
+      .map((it) => ({
+        ...it,
+        sac: type === 'COMPANY' ? (it.sac?.trim() || '998361') : undefined,
+      }));
+
     const newInvoice: Invoice = {
       id: trimmedInvoiceNumber,
       client: selectedClient,
       date: invoiceDate,
       type,
-      items: items.filter((it) => it.desc.trim()),
+      items: normalizedItems,
       subtotal,
       gst: taxes.totalGst,
       cgst: taxes.cgst,
@@ -223,7 +230,7 @@ const InvoiceForm: React.FC = () => {
         type,
         frequency: 'Monthly',
         dayOfMonth: parseInt(invoiceDate.split('-')[2]) || 1,
-        items: items.filter((it) => it.desc.trim()),
+        items: normalizedItems,
         subtotal,
         gst: taxes.totalGst,
         cgst: taxes.cgst,
@@ -502,16 +509,18 @@ const InvoiceForm: React.FC = () => {
                   />
                 </div>
 
-                <div className="w-full sm:w-24">
-                  <label className="block text-xs font-medium text-gray-500 mb-1">SAC Code</label>
-                  <input
-                    type="text"
-                    value={item.sac || ''}
-                    onChange={(e) => updateItem(index, 'sac', e.target.value)}
-                    className="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm bg-white font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    placeholder="998311"
-                  />
-                </div>
+                {type === 'COMPANY' && (
+                  <div className="w-full sm:w-24">
+                    <label className="block text-xs font-medium text-gray-500 mb-1">SSC Code</label>
+                    <input
+                      type="text"
+                      value={item.sac || ''}
+                      onChange={(e) => updateItem(index, 'sac', e.target.value)}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm bg-white font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      placeholder="998361"
+                    />
+                  </div>
+                )}
 
                 <div className="w-full sm:w-20">
                   <label className="block text-xs font-medium text-gray-500 mb-1">Units</label>
