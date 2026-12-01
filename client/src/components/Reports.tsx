@@ -41,12 +41,20 @@ import { getStoredBillingProfiles } from '../data/profile';
 import { getStoredInvoices } from '../data/invoices';
 import { getStoredExpenses } from '../data/expenses';
 import { getStoredAdLedger } from './AdLedger';
+import {
+  getFinancialYearStart,
+  getFinancialYearLabel,
+  getFinancialYearDateRange,
+  getFinancialQuarterInfo,
+} from '../utils/date';
 
 interface MonthlyRecord {
   ym: string;
   month: string;
   fullMonth: string;
   year: number;
+  fyStartYear: number;
+  fyLabel: string;
   income: number;
   expenses: number;
   payroll: number;
@@ -65,16 +73,28 @@ interface TimeRangeConfig {
   badge?: string;
 }
 
-const currentYearNum = new Date().getFullYear();
-const lastYearNum = currentYearNum - 1;
+const currentFyStart = getFinancialYearStart(new Date());
+const lastFyStart = currentFyStart - 1;
+const currentFyLabel = getFinancialYearLabel(currentFyStart);
+const lastFyLabel = getFinancialYearLabel(lastFyStart);
 
 const timeRangeOptions: TimeRangeConfig[] = [
   { id: '3M', label: 'Last 3 Months', shortLabel: '3 Months' },
   { id: '6M', label: 'Last 6 Months', shortLabel: '6 Months' },
   { id: '9M', label: 'Last 9 Months', shortLabel: '9 Months' },
   { id: '12M', label: 'Last 12 Months', shortLabel: '12 Months' },
-  { id: 'THIS_YEAR', label: 'This Year', shortLabel: `This Year (${currentYearNum})`, badge: String(currentYearNum) },
-  { id: 'LAST_YEAR', label: 'Last Year', shortLabel: `Last Year (${lastYearNum})`, badge: String(lastYearNum) },
+  {
+    id: 'THIS_YEAR',
+    label: `This ${currentFyLabel}`,
+    shortLabel: `${currentFyLabel} (${getFinancialYearDateRange(currentFyStart).fyShortSpan})`,
+    badge: currentFyLabel,
+  },
+  {
+    id: 'LAST_YEAR',
+    label: `Last ${lastFyLabel}`,
+    shortLabel: `${lastFyLabel} (${getFinancialYearDateRange(lastFyStart).fyShortSpan})`,
+    badge: lastFyLabel,
+  },
 ];
 
 const CLIENT_SHARE_COLORS = ['#4f46e5', '#06b6d4', '#8b5cf6', '#f59e0b', '#64748b'];
@@ -224,59 +244,62 @@ const Reports: React.FC = () => {
     };
   }, [exportDropdownOpen]);
 
-  // Build monthly series from live invoices, expenses & ad ledger (lastYear Jan .. current month)
+  // Build monthly series from live invoices, expenses & ad ledger (previous FY Apr .. current month)
   const rawMonthlyData = useMemo<MonthlyRecord[]>(() => {
     const now = new Date();
-    const startYear = now.getFullYear() - 1;
-    const endYear = now.getFullYear();
-    const endMonth = now.getMonth();
+    const startDate = new Date(lastFyStart, 3, 1); // April of previous financial year
+    const endDate = new Date(now.getFullYear(), now.getMonth(), 1);
 
     const buckets: MonthlyRecord[] = [];
-    for (let y = startYear; y <= endYear; y++) {
-      const maxM = y === endYear ? endMonth : 11;
-      for (let m = 0; m <= maxM; m++) {
-        const d = new Date(y, m, 1);
-        const ym = `${y}-${String(m + 1).padStart(2, '0')}`;
-        const shortM = d.toLocaleDateString('en-US', { month: 'short' });
-        const longM = d.toLocaleDateString('en-US', { month: 'long' });
-        const quarterNum = Math.floor(m / 3) + 1;
+    for (
+      let cursor = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
+      cursor <= endDate;
+      cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1)
+    ) {
+      const y = cursor.getFullYear();
+      const m = cursor.getMonth();
+      const ym = `${y}-${String(m + 1).padStart(2, '0')}`;
+      const shortM = cursor.toLocaleDateString('en-US', { month: 'short' });
+      const longM = cursor.toLocaleDateString('en-US', { month: 'long' });
+      const qInfo = getFinancialQuarterInfo(cursor);
 
-        const income = invoices
-          .filter((inv) => inv.status !== 'Cancelled' && (inv.date || '').startsWith(ym))
-          .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+      const income = invoices
+        .filter((inv) => inv.status !== 'Cancelled' && (inv.date || '').startsWith(ym))
+        .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
 
-        const monthExps = expenses.filter((exp) => (exp.date || '').startsWith(ym));
-        const payroll = monthExps
-          .filter((e) => e.category === 'Payroll')
-          .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-        const software = monthExps
-          .filter((e) => e.category === 'IT')
-          .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-        const marketingExp = monthExps
-          .filter((e) => e.category === 'Marketing')
-          .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-        const adSpendLedger = adLedger
-          .filter((ad) => ad.type === 'Spend' && (ad.date || '').startsWith(ym))
-          .reduce((sum, ad) => sum + (Number(ad.amount) || 0), 0);
-        const adSpend = marketingExp + adSpendLedger;
-        const office = monthExps
-          .filter((e) => e.category !== 'Payroll' && e.category !== 'IT' && e.category !== 'Marketing')
-          .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+      const monthExps = expenses.filter((exp) => (exp.date || '').startsWith(ym));
+      const payroll = monthExps
+        .filter((e) => e.category === 'Payroll')
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+      const software = monthExps
+        .filter((e) => e.category === 'IT')
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+      const marketingExp = monthExps
+        .filter((e) => e.category === 'Marketing')
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+      const adSpendLedger = adLedger
+        .filter((ad) => ad.type === 'Spend' && (ad.date || '').startsWith(ym))
+        .reduce((sum, ad) => sum + (Number(ad.amount) || 0), 0);
+      const adSpend = marketingExp + adSpendLedger;
+      const office = monthExps
+        .filter((e) => e.category !== 'Payroll' && e.category !== 'IT' && e.category !== 'Marketing')
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
 
-        buckets.push({
-          ym,
-          month: `${shortM} ${String(y).slice(-2)}`,
-          fullMonth: `${longM} ${y}`,
-          year: y,
-          income,
-          expenses: payroll + adSpend + software + office,
-          payroll,
-          adSpend,
-          software,
-          office,
-          quarter: `Q${quarterNum} ${y}`,
-        });
-      }
+      buckets.push({
+        ym,
+        month: `${shortM} ${String(y).slice(-2)}`,
+        fullMonth: `${longM} ${y}`,
+        year: y,
+        fyStartYear: qInfo.fyStartYear,
+        fyLabel: qInfo.fyLabel,
+        income,
+        expenses: payroll + adSpend + software + office,
+        payroll,
+        adSpend,
+        software,
+        office,
+        quarter: qInfo.label,
+      });
     }
     return buckets;
   }, [invoices, expenses, adLedger]);
@@ -320,9 +343,9 @@ const Reports: React.FC = () => {
       case '12M':
         return enrichedData.slice(-12);
       case 'THIS_YEAR':
-        return enrichedData.filter((d) => d.year === currentYearNum);
+        return enrichedData.filter((d) => d.fyStartYear === currentFyStart);
       case 'LAST_YEAR':
-        return enrichedData.filter((d) => d.year === lastYearNum);
+        return enrichedData.filter((d) => d.fyStartYear === lastFyStart);
       default:
         return enrichedData.slice(-12);
     }

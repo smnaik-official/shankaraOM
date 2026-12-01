@@ -3,7 +3,7 @@ import { getStoredExpenses, getStoredExpenseTemplates } from './expenses';
 import { getStoredProposals } from './proposals';
 import { getStoredSubscriptions, CURRENCY_SYMBOLS, getDaysUntilRenewal } from './subscriptions';
 import { getStoredCompliances } from './compliance';
-import { formatDateDMY } from '../utils/date';
+import { formatDateDMY, getYearMonthStr } from '../utils/date';
 
 export type NotificationType =
   | 'INVOICE_DUE'
@@ -72,7 +72,7 @@ export const clearReadNotifications = () => {
   }
 };
 
-export const getActiveNotifications = (targetMonth: string = '2026-11'): AlertNotification[] => {
+export const getActiveNotifications = (targetMonth: string = getYearMonthStr()): AlertNotification[] => {
   const invoices = getStoredInvoices();
   const recurringInvoices = getStoredRecurringTemplates();
   const expenseTemplates = getStoredExpenseTemplates();

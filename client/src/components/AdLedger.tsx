@@ -25,7 +25,13 @@ import {
 } from 'lucide-react';
 import { pdf } from '@react-pdf/renderer';
 import { getStoredClients } from './ClientList';
-import { formatDateDMY } from '../utils/date';
+import {
+  formatDateDMY,
+  getFinancialQuarterInfo,
+  getFinancialYearStart,
+  getFinancialYearDateRange,
+  getFinancialYearLabel,
+} from '../utils/date';
 import { getStoredBillingProfiles } from '../data/profile';
 import { AdLedgerPDF } from './AdLedgerPDF';
 
@@ -145,16 +151,16 @@ const AdLedger = () => {
           end: new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59, 999),
         };
       case 'This Quarter': {
-        const quarterMonth = Math.floor(today.getMonth() / 3) * 3;
-        return { start: new Date(today.getFullYear(), quarterMonth, 1), end: today };
+        return { start: getFinancialQuarterInfo(today).start, end: today };
       }
-      case 'This Year':
-        return { start: new Date(today.getFullYear(), 0, 1), end: today };
-      case 'Last Year':
-        return {
-          start: new Date(today.getFullYear() - 1, 0, 1),
-          end: new Date(today.getFullYear() - 1, 11, 31, 23, 59, 59, 999),
-        };
+      case 'This Year': {
+        const currentFy = getFinancialYearDateRange(getFinancialYearStart(today));
+        return { start: currentFy.start, end: today };
+      }
+      case 'Last Year': {
+        const lastFy = getFinancialYearDateRange(getFinancialYearStart(today) - 1);
+        return { start: lastFy.start, end: lastFy.end };
+      }
       case 'Custom Range':
         return {
           start: customStart ? startOfDay(new Date(customStart)) : new Date(0),
@@ -674,9 +680,15 @@ const AdLedger = () => {
                 <option value="Last 30 Days">Last 30 Days</option>
                 <option value="Last 15 Days">Last 15 Days</option>
                 <option value="Last 7 Days">Last 7 Days</option>
-                <option value="This Quarter">This Quarter</option>
-                <option value="This Year">This Year</option>
-                <option value="Last Year">Last Year</option>
+                <option value="This Quarter">
+                  This Quarter ({getFinancialQuarterInfo().label})
+                </option>
+                <option value="This Year">
+                  This FY ({getFinancialYearLabel(getFinancialYearStart())})
+                </option>
+                <option value="Last Year">
+                  Last FY ({getFinancialYearLabel(getFinancialYearStart() - 1)})
+                </option>
                 <option value="Custom Range">Custom Range</option>
               </select>
             </div>

@@ -1,4 +1,11 @@
 import { apiBatchSave } from '../services/api';
+import {
+  formatMonthYear,
+  getYearMonthStr,
+  getFinancialYearStart,
+  getFinancialYearDateRange,
+  getPreviousFinancialQuarterInfo,
+} from '../utils/date';
 
 export interface Expense {
   id: string;
@@ -23,13 +30,26 @@ export interface RecurringTemplate {
 
 export type OverviewTimeRange = 'THIS_MONTH' | 'LAST_MONTH' | 'LAST_QUARTER' | 'THIS_YEAR' | 'LAST_YEAR';
 
-export const OVERVIEW_RANGES: { id: OverviewTimeRange; label: string; periodLabel: string }[] = [
-  { id: 'THIS_MONTH', label: 'This Month', periodLabel: 'November 2026' },
-  { id: 'LAST_MONTH', label: 'Last Month', periodLabel: 'October 2026' },
-  { id: 'LAST_QUARTER', label: 'Last Quarter', periodLabel: 'Q3 2026 (Jul - Sep)' },
-  { id: 'THIS_YEAR', label: 'This Year', periodLabel: 'FY 2026 (YTD)' },
-  { id: 'LAST_YEAR', label: 'Last Year', periodLabel: 'FY 2025' },
-];
+export const getOverviewRanges = (
+  now: Date = new Date()
+): { id: OverviewTimeRange; label: string; periodLabel: string }[] => {
+  const thisMonthYm = getYearMonthStr(new Date(now.getFullYear(), now.getMonth(), 1));
+  const lastMonthYm = getYearMonthStr(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+  const prevQuarter = getPreviousFinancialQuarterInfo(now);
+  const currentFyStart = getFinancialYearStart(now);
+  const currentFy = getFinancialYearDateRange(currentFyStart);
+  const lastFy = getFinancialYearDateRange(currentFyStart - 1);
+
+  return [
+    { id: 'THIS_MONTH', label: 'This Month', periodLabel: formatMonthYear(thisMonthYm) },
+    { id: 'LAST_MONTH', label: 'Last Month', periodLabel: formatMonthYear(lastMonthYm) },
+    { id: 'LAST_QUARTER', label: 'Last Quarter', periodLabel: prevQuarter.fullLabel },
+    { id: 'THIS_YEAR', label: 'This FY', periodLabel: `${currentFy.fyLabel} (${currentFy.fyShortSpan})` },
+    { id: 'LAST_YEAR', label: 'Last FY', periodLabel: `${lastFy.fyLabel} (${lastFy.fyShortSpan})` },
+  ];
+};
+
+export const OVERVIEW_RANGES = getOverviewRanges();
 
 export const defaultRecurringTemplates: RecurringTemplate[] = [
   {

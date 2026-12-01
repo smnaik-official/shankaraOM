@@ -35,7 +35,15 @@ import {
   ResponsiveContainer,
   Legend,
 } from 'recharts';
-import { formatDateDMY } from '../utils/date';
+import {
+  formatDateDMY,
+  formatMonthYear,
+  getYearMonthStr,
+  getFinancialYearStart,
+  getFinancialYearDateRange,
+  getFinancialQuarterInfo,
+  getPreviousFinancialQuarterInfo,
+} from '../utils/date';
 import {
   getStoredExpenses,
   saveStoredExpenses,
@@ -43,6 +51,8 @@ import {
   saveStoredExpenseTemplates,
   getStoredExpenseCategories,
   saveStoredExpenseCategories,
+  getOverviewRanges,
+  type OverviewTimeRange,
 } from '../data/expenses';
 
 export interface Expense {
@@ -66,15 +76,8 @@ export interface RecurringTemplate {
   notes?: string;
 }
 
-export type OverviewTimeRange = 'THIS_MONTH' | 'LAST_MONTH' | 'LAST_QUARTER' | 'THIS_YEAR' | 'LAST_YEAR';
-
-export const OVERVIEW_RANGES: { id: OverviewTimeRange; label: string; periodLabel: string }[] = [
-  { id: 'THIS_MONTH', label: 'This Month', periodLabel: 'November 2026' },
-  { id: 'LAST_MONTH', label: 'Last Month', periodLabel: 'October 2026' },
-  { id: 'LAST_QUARTER', label: 'Last Quarter', periodLabel: 'Q3 2026 (Jul - Sep)' },
-  { id: 'THIS_YEAR', label: 'This Year', periodLabel: 'FY 2026 (YTD)' },
-  { id: 'LAST_YEAR', label: 'Last Year', periodLabel: 'FY 2025' },
-];
+export type { OverviewTimeRange };
+export const OVERVIEW_RANGES = getOverviewRanges();
 
 const formatCurrency = (val: number) => {
   return new Intl.NumberFormat('en-IN', {
@@ -260,24 +263,35 @@ const Expenses: React.FC = () => {
       .reduce((sum, curr) => sum + curr.amount, 0);
   }, [recurringTemplates]);
 
-  // Overview Time Range filter state (This Month, Last Month, Last Quarter, This Year, Last Year)
+  // Overview Time Range filter state (This Month, Last Month, Last Quarter, This FY, Last FY)
   const [overviewTimeRange, setOverviewTimeRange] = useState<OverviewTimeRange>('THIS_MONTH');
 
-  // Filter expenses matching the selected Overview Time Range
+  const nowDate = new Date();
+  const thisMonthYm = getYearMonthStr(new Date(nowDate.getFullYear(), nowDate.getMonth(), 1));
+  const lastMonthYm = getYearMonthStr(new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1));
+  const twoMonthsAgoYm = getYearMonthStr(new Date(nowDate.getFullYear(), nowDate.getMonth() - 2, 1));
+  const currentQuarter = getFinancialQuarterInfo(nowDate);
+  const previousQuarter = getPreviousFinancialQuarterInfo(nowDate);
+  const currentFyStart = getFinancialYearStart(nowDate);
+  const currentFy = getFinancialYearDateRange(currentFyStart);
+  const lastFy = getFinancialYearDateRange(currentFyStart - 1);
+  const dynamicOverviewRanges = useMemo(() => getOverviewRanges(nowDate), [thisMonthYm]);
+
+  // Filter expenses matching the selected Overview Time Range (April-March Indian FY)
   const isExpenseInOverviewRange = (expDate: string, range: OverviewTimeRange) => {
     switch (range) {
       case 'THIS_MONTH':
-        return expDate.startsWith('2026-11');
+        return expDate.startsWith(thisMonthYm);
       case 'LAST_MONTH':
-        return expDate.startsWith('2026-10');
+        return expDate.startsWith(lastMonthYm);
       case 'LAST_QUARTER': {
         const monthPrefix = expDate.slice(0, 7);
-        return monthPrefix === '2026-07' || monthPrefix === '2026-08' || monthPrefix === '2026-09';
+        return previousQuarter.monthPrefixes.includes(monthPrefix);
       }
       case 'THIS_YEAR':
-        return expDate.startsWith('2026');
+        return expDate >= currentFy.startStr && expDate <= currentFy.endStr;
       case 'LAST_YEAR':
-        return expDate.startsWith('2025');
+        return expDate >= lastFy.startStr && expDate <= lastFy.endStr;
       default:
         return false;
     }
@@ -285,7 +299,8 @@ const Expenses: React.FC = () => {
 
   // Calculated metrics for the 4 Overview Cards based on selected Time Range
   const overviewMetrics = useMemo(() => {
-    const currentRangeObj = OVERVIEW_RANGES.find((r) => r.id === overviewTimeRange) || OVERVIEW_RANGES[0];
+    const currentRangeObj =
+      dynamicOverviewRanges.find((r) => r.id === overviewTimeRange) || dynamicOverviewRanges[0];
     const rangeExpenses = expenses.filter((e) => isExpenseInOverviewRange(e.date, overviewTimeRange));
 
     const totalExpense = rangeExpenses.reduce((sum, e) => sum + e.amount, 0);
@@ -297,7 +312,7 @@ const Expenses: React.FC = () => {
       .reduce((sum, e) => sum + e.amount, 0);
 
     const pendingRecurringForMonth = recurringTemplates
-      .filter((t) => t.isActive && !expenses.some((e) => e.recurringTemplateId === t.id && e.date.startsWith('2026-11')))
+      .filter((t) => t.isActive && !expenses.some((e) => e.recurringTemplateId === t.id && e.date.startsWith(thisMonthYm)))
       .reduce((sum, t) => sum + t.amount, 0);
 
     // Displayed recurring expenses
@@ -387,14 +402,16 @@ const Expenses: React.FC = () => {
           totalMonthlyCommitment > 0 ? totalMonthlyCommitment * 12 + oneTimeExpenseLogged : totalExpense;
         forecastSubtitle =
           totalMonthlyCommitment > 0
-            ? 'Annualized pacing for FY 2026 across 12 months'
-            : 'Based on recorded FY 2026 expenses';
+            ? `Annualized pacing for ${currentFy.fyLabel} across 12 months`
+            : `Based on recorded ${currentFy.fyLabel} expenses`;
         forecastBadge = 'Annual Pacing';
         break;
       case 'LAST_YEAR':
         forecastAmount = totalExpense;
         forecastSubtitle =
-          totalExpense > 0 ? `Closed at ${formatCurrency(totalExpense)}` : 'No expenses recorded for FY 2025';
+          totalExpense > 0
+            ? `Closed at ${formatCurrency(totalExpense)}`
+            : `No expenses recorded for ${lastFy.fyLabel}`;
         forecastBadge = 'Actual Closed';
         break;
     }
@@ -419,9 +436,9 @@ const Expenses: React.FC = () => {
     };
   }, [overviewTimeRange, expenses, recurringTemplates, totalMonthlyCommitment]);
 
-  // Date filtering logic
+  // Date filtering logic (Indian Financial Year Apr-Mar & Quarters Q1 Apr-Jun..Q4 Jan-Mar)
   const dateRange = useMemo(() => {
-    const today = new Date('2026-11-17T12:00:00');
+    const today = new Date();
     today.setHours(23, 59, 59, 999);
 
     const startOfDay = (d: Date) => {
@@ -438,16 +455,21 @@ const Expenses: React.FC = () => {
       case 'Last 30 Days':
         return { start: startOfDay(new Date(today.getTime() - 29 * 24 * 60 * 60 * 1000)), end: today };
       case 'This Month':
-        return { start: new Date('2026-11-01T00:00:00'), end: new Date('2026-11-30T23:59:59') };
+        return {
+          start: new Date(today.getFullYear(), today.getMonth(), 1, 0, 0, 0, 0),
+          end: new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59, 999),
+        };
       case 'This Quarter':
-        // Q4 2026 (Oct 1 to Dec 31)
-        return { start: new Date('2026-10-01T00:00:00'), end: new Date('2026-12-31T23:59:59') };
+        return { start: currentQuarter.start, end: currentQuarter.end };
       case 'This Year':
-        return { start: new Date('2026-01-01T00:00:00'), end: new Date('2026-12-31T23:59:59') };
+        return { start: currentFy.start, end: currentFy.end };
       case 'Last Month':
-        return { start: new Date('2026-10-01T00:00:00'), end: new Date('2026-10-31T23:59:59') };
+        return {
+          start: new Date(today.getFullYear(), today.getMonth() - 1, 1, 0, 0, 0, 0),
+          end: new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59, 999),
+        };
       case 'Last Year':
-        return { start: new Date('2025-01-01T00:00:00'), end: new Date('2025-12-31T23:59:59') };
+        return { start: lastFy.start, end: lastFy.end };
       case 'Custom Range':
         return {
           start: customStart ? startOfDay(new Date(customStart)) : new Date(0),
@@ -456,7 +478,7 @@ const Expenses: React.FC = () => {
       default:
         return null;
     }
-  }, [dateFilter, customStart, customEnd]);
+  }, [dateFilter, customStart, customEnd, currentQuarter, currentFy, lastFy]);
 
   // Filtered expenses list for table ledger
   const filteredExpenses = useMemo(() => {
@@ -536,31 +558,39 @@ const Expenses: React.FC = () => {
 
     if (dateFilter === 'This Month') {
       hasComparison = true;
-      currentPeriodName = 'This Month (Nov 2026)';
-      previousPeriodName = 'Last Month (Oct 2026)';
-      currentExpenses = baseExpenses.filter((e) => e.date.startsWith('2026-11'));
-      previousExpenses = baseExpenses.filter((e) => e.date.startsWith('2026-10'));
+      currentPeriodName = `This Month (${formatMonthYear(thisMonthYm)})`;
+      previousPeriodName = `Last Month (${formatMonthYear(lastMonthYm)})`;
+      currentExpenses = baseExpenses.filter((e) => e.date.startsWith(thisMonthYm));
+      previousExpenses = baseExpenses.filter((e) => e.date.startsWith(lastMonthYm));
       chartExpenses = [...previousExpenses, ...currentExpenses];
     } else if (dateFilter === 'This Quarter') {
       hasComparison = true;
-      currentPeriodName = 'This Quarter (Q4 2026)';
-      previousPeriodName = 'Last Quarter (Q3 2026)';
-      currentExpenses = baseExpenses.filter((e) => e.date.startsWith('2026-10') || e.date.startsWith('2026-11') || e.date.startsWith('2026-12'));
-      previousExpenses = baseExpenses.filter((e) => e.date.startsWith('2026-07') || e.date.startsWith('2026-08') || e.date.startsWith('2026-09'));
+      currentPeriodName = `This Quarter (${currentQuarter.fullLabel})`;
+      previousPeriodName = `Last Quarter (${previousQuarter.fullLabel})`;
+      currentExpenses = baseExpenses.filter((e) => currentQuarter.monthPrefixes.includes(e.date.slice(0, 7)));
+      previousExpenses = baseExpenses.filter((e) => previousQuarter.monthPrefixes.includes(e.date.slice(0, 7)));
       chartExpenses = [...previousExpenses, ...currentExpenses];
     } else if (dateFilter === 'This Year') {
       hasComparison = true;
-      currentPeriodName = 'This Year (FY 2026)';
-      previousPeriodName = 'Last Year (FY 2025)';
-      currentExpenses = baseExpenses.filter((e) => e.date.startsWith('2026'));
-      previousExpenses = baseExpenses.filter((e) => e.date.startsWith('2025'));
-      chartExpenses = baseExpenses;
+      currentPeriodName = `This Year (${currentFy.fyLabel})`;
+      previousPeriodName = `Last Year (${lastFy.fyLabel})`;
+      currentExpenses = baseExpenses.filter((e) => e.date >= currentFy.startStr && e.date <= currentFy.endStr);
+      previousExpenses = baseExpenses.filter((e) => e.date >= lastFy.startStr && e.date <= lastFy.endStr);
+      chartExpenses = [...previousExpenses, ...currentExpenses];
+    } else if (dateFilter === 'Last Year') {
+      hasComparison = true;
+      const priorFy = getFinancialYearDateRange(currentFyStart - 2);
+      currentPeriodName = `Last Year (${lastFy.fyLabel})`;
+      previousPeriodName = `Prior Year (${priorFy.fyLabel})`;
+      currentExpenses = baseExpenses.filter((e) => e.date >= lastFy.startStr && e.date <= lastFy.endStr);
+      previousExpenses = baseExpenses.filter((e) => e.date >= priorFy.startStr && e.date <= priorFy.endStr);
+      chartExpenses = [...previousExpenses, ...currentExpenses];
     } else if (dateFilter === 'Last Month') {
       hasComparison = true;
-      currentPeriodName = 'October 2026';
-      previousPeriodName = 'September 2026';
-      currentExpenses = baseExpenses.filter((e) => e.date.startsWith('2026-10'));
-      previousExpenses = baseExpenses.filter((e) => e.date.startsWith('2026-09'));
+      currentPeriodName = formatMonthYear(lastMonthYm);
+      previousPeriodName = formatMonthYear(twoMonthsAgoYm);
+      currentExpenses = baseExpenses.filter((e) => e.date.startsWith(lastMonthYm));
+      previousExpenses = baseExpenses.filter((e) => e.date.startsWith(twoMonthsAgoYm));
       chartExpenses = [...previousExpenses, ...currentExpenses];
     } else {
       chartExpenses = filteredExpenses;
@@ -993,7 +1023,7 @@ const Expenses: React.FC = () => {
 
           {/* Time Range Filter Bar */}
           <div className="inline-flex p-1 bg-gray-100 rounded-xl border border-gray-200 self-start sm:self-auto shadow-inner text-xs">
-            {OVERVIEW_RANGES.map((rng) => {
+            {dynamicOverviewRanges.map((rng) => {
               const isSelected = overviewTimeRange === rng.id;
               return (
                 <button
@@ -1202,8 +1232,9 @@ const Expenses: React.FC = () => {
                   onChange={(e) => setDateFilter(e.target.value)}
                 >
                   <option value="This Month">This Month (vs Last Month)</option>
-                  <option value="This Quarter">This Quarter (vs Last Quarter)</option>
-                  <option value="This Year">This Year (vs Last Year)</option>
+                  <option value="This Quarter">This Quarter ({currentQuarter.label})</option>
+                  <option value="This Year">This FY ({currentFy.fyLabel})</option>
+                  <option value="Last Year">Last FY ({lastFy.fyLabel})</option>
                   <option value="Last Month">Last Month (vs Prev Month)</option>
                   <option value="Last 30 Days">Last 30 Days</option>
                   <option value="Maximum">All Time</option>

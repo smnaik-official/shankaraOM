@@ -3,6 +3,15 @@ import { getStoredInvoices, getStoredCreditNotes, Invoice, CreditNote, getInvoic
 import { getStoredSubscriptions, getNormalizedMonthlyInr } from './subscriptions';
 import { getStoredEmployees, Employee } from '../components/Employees';
 import { getStoredExpenses, getStoredExpenseTemplates, Expense } from './expenses';
+import {
+  formatMonthYear,
+  formatISODateLocal,
+  getYearMonthStr,
+  getFinancialYearStart,
+  getFinancialYearLabel,
+  getFinancialYearDateRange,
+  getFinancialQuarterInfo,
+} from '../utils/date';
 
 export type ProfitabilityPeriodType = 'monthly' | 'quarterly' | 'financial_year' | 'all_time';
 
@@ -198,87 +207,91 @@ export interface ProfitabilitySummary {
 export const STORAGE_KEY_ALLOCATIONS = 'shankara_employee_allocations';
 export const STORAGE_KEY_DIRECT_EXPENSES = 'shankara_client_direct_expenses';
 
-// Predefined Period Options
-export const PREDEFINED_PERIODS: ProfitabilityPeriod[] = [
-  {
-    type: 'monthly',
-    value: '2026-11',
-    label: 'November 2026 (Current)',
-    startDate: '2026-11-01',
-    endDate: '2026-11-30',
-    monthMultiplier: 1,
-  },
-  {
-    type: 'monthly',
-    value: '2026-10',
-    label: 'October 2026',
-    startDate: '2026-10-01',
-    endDate: '2026-10-31',
-    monthMultiplier: 1,
-  },
-  {
-    type: 'monthly',
-    value: '2026-09',
-    label: 'September 2026',
-    startDate: '2026-09-01',
-    endDate: '2026-09-30',
-    monthMultiplier: 1,
-  },
-  {
-    type: 'monthly',
-    value: '2026-08',
-    label: 'August 2026',
-    startDate: '2026-08-01',
-    endDate: '2026-08-31',
-    monthMultiplier: 1,
-  },
-  {
-    type: 'quarterly',
-    value: 'Q3-2026',
-    label: 'Q3 2026-27 (Oct - Dec)',
-    startDate: '2026-10-01',
-    endDate: '2026-12-31',
-    monthMultiplier: 3,
-  },
-  {
-    type: 'quarterly',
-    value: 'Q2-2026',
-    label: 'Q2 2026-27 (Jul - Sep)',
-    startDate: '2026-07-01',
-    endDate: '2026-09-30',
-    monthMultiplier: 3,
-  },
-  {
-    type: 'quarterly',
-    value: 'Q1-2026',
-    label: 'Q1 2026-27 (Apr - Jun)',
-    startDate: '2026-04-01',
-    endDate: '2026-06-30',
-    monthMultiplier: 3,
-  },
-  {
-    type: 'financial_year',
-    value: 'FY-2026-27',
-    label: 'FY 2026-27 (Full Year)',
-    startDate: '2026-04-01',
-    endDate: '2027-03-31',
-    monthMultiplier: 12,
-  },
-  {
-    type: 'financial_year',
-    value: 'FY-2025-26',
-    label: 'FY 2025-26 (Past Year)',
-    startDate: '2025-04-01',
-    endDate: '2026-03-31',
-    monthMultiplier: 12,
-  },
-  {
+// Dynamically build Predefined Period Options aligned with Indian Financial Year (Apr - Mar)
+const buildPredefinedPeriods = (now: Date = new Date()): ProfitabilityPeriod[] => {
+  const periods: ProfitabilityPeriod[] = [];
+  const currentMonthYm = getYearMonthStr(now);
+  const currentFyStart = getFinancialYearStart(now);
+  const prevFyStart = currentFyStart - 1;
+
+  // 1. Monthly options from April of previous FY through current month (most recent first)
+  const monthCursor = new Date(now.getFullYear(), now.getMonth(), 1);
+  const earliestMonth = new Date(prevFyStart, 3, 1);
+  for (
+    let c = new Date(monthCursor);
+    c >= earliestMonth;
+    c = new Date(c.getFullYear(), c.getMonth() - 1, 1)
+  ) {
+    const ym = getYearMonthStr(c);
+    const lastDay = new Date(c.getFullYear(), c.getMonth() + 1, 0);
+    periods.push({
+      type: 'monthly',
+      value: ym,
+      label: ym === currentMonthYm ? `${formatMonthYear(ym)} (Current)` : formatMonthYear(ym),
+      startDate: `${ym}-01`,
+      endDate: formatISODateLocal(lastDay),
+      monthMultiplier: 1,
+    });
+  }
+
+  // 2. Quarterly options (Q1 Apr-Jun, Q2 Jul-Sep, Q3 Oct-Dec, Q4 Jan-Mar) from current quarter back to Q1 prev FY
+  const seenQuarters = new Set<string>();
+  const currentQuarterEnd = getFinancialQuarterInfo(now).start;
+  const prevFyStartMonth = new Date(prevFyStart, 3, 1);
+  for (
+    let qc = new Date(currentQuarterEnd);
+    qc >= prevFyStartMonth;
+    qc = new Date(qc.getFullYear(), qc.getMonth() - 3, 1)
+  ) {
+    const qi = getFinancialQuarterInfo(qc);
+    const val = `Q${qi.quarterNum}-${qi.fyStartYear}`;
+    if (!seenQuarters.has(val)) {
+      seenQuarters.add(val);
+      periods.push({
+        type: 'quarterly',
+        value: val,
+        label: qi.fullLabel,
+        startDate: qi.startStr,
+        endDate: qi.endStr,
+        monthMultiplier: 3,
+      });
+    }
+  }
+
+  // 3. Financial Year options (Current FY & Past FY: Apr Y to Mar Y+1)
+  const currFy = getFinancialYearDateRange(currentFyStart);
+  const prevFy = getFinancialYearDateRange(prevFyStart);
+  periods.push(
+    {
+      type: 'financial_year',
+      value: `FY-${currentFyStart}-${String((currentFyStart + 1) % 100).padStart(2, '0')}`,
+      label: `${getFinancialYearLabel(currentFyStart)} (${currFy.fyShortSpan})`,
+      startDate: currFy.startStr,
+      endDate: currFy.endStr,
+      monthMultiplier: 12,
+    },
+    {
+      type: 'financial_year',
+      value: `FY-${prevFyStart}-${String((prevFyStart + 1) % 100).padStart(2, '0')}`,
+      label: `${getFinancialYearLabel(prevFyStart)} (${prevFy.fyShortSpan})`,
+      startDate: prevFy.startStr,
+      endDate: prevFy.endStr,
+      monthMultiplier: 12,
+    }
+  );
+
+  // 4. All Time
+  periods.push({
     type: 'all_time',
     value: 'ALL',
     label: 'All Time (Cumulative)',
     monthMultiplier: 12,
-  },
-];
+  });
+
+  return periods;
+};
+
+export const PREDEFINED_PERIODS: ProfitabilityPeriod[] = buildPredefinedPeriods();
 
 // Seed Employee Cost Allocations
 export const defaultEmployeeAllocations: EmployeeCostAllocation[] = [

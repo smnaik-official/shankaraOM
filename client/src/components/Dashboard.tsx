@@ -187,7 +187,7 @@ const Dashboard: React.FC = () => {
   }, [invoices]);
 
   // Proposals & Income Forecasting Pipeline
-  const proposalMetrics = useMemo(() => calculatePipelineMetrics(proposals, '2026-11'), [proposals]);
+  const proposalMetrics = useMemo(() => calculatePipelineMetrics(proposals, currentYm), [proposals, currentYm]);
 
   const currentDateFormatted = formatDateDMY(new Date());
 
