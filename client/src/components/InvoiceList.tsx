@@ -21,6 +21,7 @@ import {
   AlertTriangle,
   FileMinus,
   Clock,
+  IndianRupee,
 } from 'lucide-react';
 import { PDFDownloadLink } from '@react-pdf/renderer';
 import { InvoicePDF } from './InvoicePDF';
@@ -42,6 +43,8 @@ import {
   getNextCreditNoteNumber,
   generateFullInvoiceData,
   generateFullCreditNoteData,
+  getInvoicePaidAmount,
+  getInvoiceBalance,
 } from '../data/invoices';
 
 const REASON_PRESETS = [
@@ -55,7 +58,7 @@ const REASON_PRESETS = [
 
 const InvoiceList: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState<'ledger' | 'credit_notes' | 'recurring'>('ledger');
+  const [activeTab, setActiveTab] = useState<'company' | 'personal' | 'credit_notes' | 'recurring'>('company');
   const [invoices, setInvoices] = useState<Invoice[]>(() => getStoredInvoices());
   const [recurringTemplates, setRecurringTemplates] = useState<RecurringInvoiceTemplate[]>(() =>
     getStoredRecurringTemplates()
@@ -64,22 +67,24 @@ const InvoiceList: React.FC = () => {
 
   // Filters for ledger
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'All' | 'Paid' | 'Pending' | 'Hold' | 'Cancelled'>('All');
-  const [typeFilter, setTypeFilter] = useState<'All' | 'COMPANY' | 'PERSONAL'>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Paid' | 'Partially Paid' | 'Pending' | 'Hold' | 'Cancelled'>('All');
 
   // Synchronize active tab and status filter from URL parameters (e.g. from alerts / notifications)
   useEffect(() => {
     const tabParam = searchParams.get('tab');
+    const typeParam = searchParams.get('type');
     if (tabParam === 'recurring' || tabParam === 'retainers') {
       setActiveTab('recurring');
     } else if (tabParam === 'credit_notes') {
       setActiveTab('credit_notes');
-    } else if (tabParam === 'ledger') {
-      setActiveTab('ledger');
+    } else if (tabParam === 'personal' || typeParam === 'PERSONAL') {
+      setActiveTab('personal');
+    } else if (tabParam === 'company' || tabParam === 'ledger') {
+      setActiveTab('company');
     }
 
     const statusParam = searchParams.get('status');
-    if (statusParam && ['All', 'Paid', 'Pending', 'Hold', 'Cancelled'].includes(statusParam)) {
+    if (statusParam && ['All', 'Paid', 'Partially Paid', 'Pending', 'Hold', 'Cancelled'].includes(statusParam)) {
       setStatusFilter(statusParam as any);
     }
   }, [searchParams]);
@@ -130,8 +135,10 @@ const InvoiceList: React.FC = () => {
     const companyTotal = companyInvoices.reduce((sum, inv) => sum + inv.amount, 0);
     const personalTotal = personalInvoices.reduce((sum, inv) => sum + inv.amount, 0);
 
-    const pendingInvoices = filteredInvs.filter((inv) => inv.status === 'Pending' || inv.status === 'Overdue');
-    const pendingTotal = pendingInvoices.reduce((sum, inv) => sum + inv.amount, 0);
+    const pendingInvoices = filteredInvs.filter(
+      (inv) => inv.status === 'Pending' || inv.status === 'Overdue' || inv.status === 'Partially Paid'
+    );
+    const pendingTotal = pendingInvoices.reduce((sum, inv) => sum + getInvoiceBalance(inv), 0);
 
     // Active recurring retainers volume
     const activeTemplates = recurringTemplates.filter((t) => t.isActive);
@@ -148,6 +155,13 @@ const InvoiceList: React.FC = () => {
       activeRetainerCount: activeTemplates.length,
     };
   }, [invoices, recurringTemplates, selectedMonth]);
+
+  // Modal for Recording Partial / Full Payment
+  const [paymentModalInvoice, setPaymentModalInvoice] = useState<Invoice | null>(null);
+  const [paymentReceivedInput, setPaymentReceivedInput] = useState<string>('');
+  const [paymentDateInput, setPaymentDateInput] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [paymentNotesInput, setPaymentNotesInput] = useState<string>('');
+  const [paymentError, setPaymentError] = useState<string | null>(null);
 
   // Modal for Edit Invoice
   const [isEditInvoiceModalOpen, setIsEditInvoiceModalOpen] = useState(false);
@@ -260,7 +274,7 @@ const InvoiceList: React.FC = () => {
     const day = Math.min(template.dayOfMonth || 1, 28);
     const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
-    const newId = getNextInvoiceNumber(invoices, dateStr);
+    const newId = getNextInvoiceNumber(invoices, dateStr, template.type);
 
     const matchedClient = clients.find((c) => c.name.toLowerCase() === template.clientName.toLowerCase());
     const isInterState = template.isInterState !== undefined 
@@ -283,6 +297,7 @@ const InvoiceList: React.FC = () => {
       isInterState,
       amount: taxes.total,
       status: 'Pending',
+      paidAmount: 0,
       recurringTemplateId: template.id,
       notes: template.notes || `Generated from recurring retainer for ${targetMonthLabel}`,
     };
@@ -311,7 +326,7 @@ const InvoiceList: React.FC = () => {
     pendingTemplates.forEach((t) => {
       const day = Math.min(t.dayOfMonth || 1, 28);
       const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const newId = getNextInvoiceNumber(currentInvoiceList, dateStr);
+      const newId = getNextInvoiceNumber(currentInvoiceList, dateStr, t.type);
 
       const matchedClient = clients.find((c) => c.name.toLowerCase() === t.clientName.toLowerCase());
       const isInterState = t.isInterState !== undefined 
@@ -334,6 +349,7 @@ const InvoiceList: React.FC = () => {
         isInterState,
         amount: taxes.total,
         status: 'Pending',
+        paidAmount: 0,
         recurringTemplateId: t.id,
         notes: t.notes || `Generated from recurring retainer for ${targetMonthLabel}`,
       };
@@ -347,12 +363,83 @@ const InvoiceList: React.FC = () => {
     showToast(`Generated ${pendingTemplates.length} recurring invoices for ${targetMonthLabel}!`);
   };
 
-  // Change invoice status (Paid / Pending / Hold / Cancelled)
-  const handleStatusChange = (invoiceId: string, newStatus: Invoice['status']) => {
-    const updated = invoices.map((inv) => (inv.id === invoiceId ? { ...inv, status: newStatus } : inv));
+  // Open Record Payment / Partial Payment modal
+  const handleOpenPaymentModal = (inv: Invoice) => {
+    const balance = getInvoiceBalance(inv);
+    setPaymentModalInvoice(inv);
+    setPaymentReceivedInput(balance > 0 ? String(balance) : '');
+    setPaymentDateInput(new Date().toISOString().slice(0, 10));
+    setPaymentNotesInput(inv.paymentNotes || '');
+    setPaymentError(null);
+  };
+
+  // Save Partial or Full Payment against Invoice
+  const handleSavePartialPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentModalInvoice) return;
+
+    const received = Number(paymentReceivedInput);
+    if (isNaN(received) || received <= 0) {
+      setPaymentError('Please enter a valid payment amount greater than 0.');
+      return;
+    }
+
+    const alreadyPaid = getInvoicePaidAmount(paymentModalInvoice);
+    const totalAmount = Number(paymentModalInvoice.amount) || 0;
+    const newTotalPaid = alreadyPaid + received;
+
+    if (newTotalPaid > totalAmount) {
+      setPaymentError(
+        `Total paid (₹${newTotalPaid.toLocaleString()}) cannot exceed invoice amount (₹${totalAmount.toLocaleString()}). Maximum receivable now is ₹${Math.max(0, totalAmount - alreadyPaid).toLocaleString()}.`
+      );
+      return;
+    }
+
+    const nextStatus: Invoice['status'] =
+      newTotalPaid >= totalAmount ? 'Paid' : 'Partially Paid';
+
+    const updated = invoices.map((inv) =>
+      inv.id === paymentModalInvoice.id && inv.type === paymentModalInvoice.type
+        ? {
+            ...inv,
+            status: nextStatus,
+            paidAmount: newTotalPaid,
+            lastPaymentDate: paymentDateInput,
+            paymentNotes: paymentNotesInput.trim() || inv.paymentNotes,
+          }
+        : inv
+    );
+
     setInvoices(updated);
     saveStoredInvoices(updated);
-    showToast(`Invoice ${invoiceId} marked as ${newStatus}`);
+    showToast(
+      nextStatus === 'Paid'
+        ? `Invoice ${paymentModalInvoice.id} marked fully Paid (₹${newTotalPaid.toLocaleString()})`
+        : `Recorded ₹${received.toLocaleString()} partial payment on ${paymentModalInvoice.id} (Balance: ₹${(totalAmount - newTotalPaid).toLocaleString()})`
+    );
+    setPaymentModalInvoice(null);
+  };
+
+  // Change invoice status (Paid / Partially Paid / Pending / Hold / Cancelled)
+  const handleStatusChange = (targetInv: Invoice, newStatus: Invoice['status']) => {
+    if (newStatus === 'Partially Paid') {
+      handleOpenPaymentModal(targetInv);
+      return;
+    }
+
+    const updated = invoices.map((inv) => {
+      if (inv.id === targetInv.id && inv.type === targetInv.type) {
+        return {
+          ...inv,
+          status: newStatus,
+          paidAmount: newStatus === 'Paid' ? inv.amount : newStatus === 'Pending' ? 0 : inv.paidAmount,
+        };
+      }
+      return inv;
+    });
+    setInvoices(updated);
+    saveStoredInvoices(updated);
+    showToast(`Invoice ${targetInv.id} marked as ${newStatus}`);
   };
 
   // Open Edit Invoice Modal
@@ -360,6 +447,7 @@ const InvoiceList: React.FC = () => {
     setEditingInvoice(inv);
     setEditInvoiceForm({
       ...inv,
+      paidAmount: getInvoicePaidAmount(inv),
       items: inv.items ? inv.items.map((it) => ({ ...it })) : [],
     });
     setEditInvoiceError(null);
@@ -377,14 +465,18 @@ const InvoiceList: React.FC = () => {
       return;
     }
 
+    const nextType = editInvoiceForm.type || 'COMPANY';
     if (
       invoices.some(
         (inv) =>
-          inv.id !== editingInvoice.id &&
+          !(inv.id === editingInvoice.id && inv.type === editingInvoice.type) &&
+          inv.type === nextType &&
           inv.id.trim().toLowerCase() === trimmedId.toLowerCase()
       )
     ) {
-      setEditInvoiceError(`Invoice number "${trimmedId}" already exists.`);
+      setEditInvoiceError(
+        `${nextType === 'COMPANY' ? 'Company' : 'Personal'} invoice number "${trimmedId}" already exists.`
+      );
       return;
     }
 
@@ -404,17 +496,35 @@ const InvoiceList: React.FC = () => {
     const isInterState = editInvoiceForm.isInterState !== undefined 
       ? editInvoiceForm.isInterState 
       : !isKarnatakaLocation(matchedClient);
-    const taxes = calculateTaxes(subtotal, editInvoiceForm.type || 'COMPANY', isInterState);
+    const taxes = calculateTaxes(subtotal, nextType, isInterState);
+
+    let nextStatus = editInvoiceForm.status || editingInvoice.status;
+    let nextPaidAmount = Number(editInvoiceForm.paidAmount) || 0;
+    if (nextStatus === 'Paid') {
+      nextPaidAmount = taxes.total;
+    } else if (nextStatus === 'Pending') {
+      nextPaidAmount = 0;
+    } else if (nextStatus === 'Partially Paid') {
+      if (nextPaidAmount <= 0) {
+        setEditInvoiceError('For Partially Paid status, Paid Amount must be greater than 0.');
+        return;
+      }
+      if (nextPaidAmount >= taxes.total) {
+        nextPaidAmount = taxes.total;
+        nextStatus = 'Paid';
+      }
+    }
 
     const updatedInvoices = invoices.map((inv) =>
-      inv.id === editingInvoice.id
+      inv.id === editingInvoice.id && inv.type === editingInvoice.type
         ? ({
             ...inv,
             id: trimmedId,
             client: editInvoiceForm.client!.trim(),
             date: editInvoiceForm.date || inv.date,
-            type: editInvoiceForm.type || 'COMPANY',
-            status: editInvoiceForm.status || inv.status,
+            type: nextType,
+            status: nextStatus,
+            paidAmount: nextPaidAmount,
             items: items.filter((it) => it.desc.trim()),
             subtotal,
             gst: taxes.totalGst,
@@ -436,12 +546,12 @@ const InvoiceList: React.FC = () => {
   };
 
   // Delete invoice
-  const handleDeleteInvoice = (invoiceId: string) => {
-    if (confirm(`Delete invoice ${invoiceId}?`)) {
-      const updated = invoices.filter((i) => i.id !== invoiceId);
+  const handleDeleteInvoice = (targetInv: Invoice) => {
+    if (confirm(`Delete invoice ${targetInv.id}?`)) {
+      const updated = invoices.filter((i) => !(i.id === targetInv.id && i.type === targetInv.type));
       setInvoices(updated);
       saveStoredInvoices(updated);
-      showToast(`Invoice ${invoiceId} deleted`);
+      showToast(`Invoice ${targetInv.id} deleted`);
     }
   };
 
@@ -767,9 +877,11 @@ const InvoiceList: React.FC = () => {
     }
   };
 
-  // Filtered invoices in ledger
+  // Filtered invoices in ledger (split by Company vs Personal tab)
   const filteredInvoices = useMemo(() => {
+    const targetType = activeTab === 'personal' ? 'PERSONAL' : 'COMPANY';
     return invoices.filter((inv) => {
+      if ((inv.type || 'COMPANY') !== targetType) return false;
       if (selectedMonth !== 'ALL' && !inv.date.startsWith(selectedMonth)) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -779,10 +891,18 @@ const InvoiceList: React.FC = () => {
         if (!matchId && !matchClient && !matchDate) return false;
       }
       if (statusFilter !== 'All' && inv.status !== statusFilter) return false;
-      if (typeFilter !== 'All' && inv.type !== typeFilter) return false;
       return true;
     });
-  }, [invoices, selectedMonth, searchQuery, statusFilter, typeFilter]);
+  }, [invoices, activeTab, selectedMonth, searchQuery, statusFilter]);
+
+  const companyInvoiceCount = useMemo(
+    () => invoices.filter((inv) => (inv.type || 'COMPANY') === 'COMPANY').length,
+    [invoices]
+  );
+  const personalInvoiceCount = useMemo(
+    () => invoices.filter((inv) => inv.type === 'PERSONAL').length,
+    [invoices]
+  );
 
   // Filtered credit notes
   const filteredCreditNotes = useMemo(() => {
@@ -876,10 +996,10 @@ const InvoiceList: React.FC = () => {
             </button>
           ) : (
             <Link
-              to="/invoices/new"
+              to={activeTab === 'personal' ? '/invoices/new?type=PERSONAL' : '/invoices/new?type=COMPANY'}
               className="bg-indigo-600 text-white px-4 py-2.5 rounded-lg text-sm font-medium hover:bg-indigo-700 active:bg-indigo-800 flex items-center justify-center gap-2 shadow-sm transition-colors"
             >
-              <Plus className="w-4 h-4" /> New Invoice
+              <Plus className="w-4 h-4" /> New {activeTab === 'personal' ? 'Personal ' : 'Company '}Invoice
             </Link>
           )}
         </div>
@@ -945,7 +1065,9 @@ const InvoiceList: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  setActiveTab('ledger');
+                  if (activeTab !== 'company' && activeTab !== 'personal') {
+                    setActiveTab('company');
+                  }
                   setStatusFilter('Pending');
                 }}
                 className="font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-full transition-colors flex items-center gap-1"
@@ -997,26 +1119,48 @@ const InvoiceList: React.FC = () => {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-gray-200">
+      <div className="flex items-center gap-2 border-b border-gray-200 overflow-x-auto">
         <button
           onClick={() => {
-            setActiveTab('ledger');
+            setActiveTab('company');
             setSearchParams((prev) => {
               const next = new URLSearchParams(prev);
-              next.set('tab', 'ledger');
+              next.set('tab', 'company');
               return next;
             });
           }}
-          className={`pb-3 px-3 text-sm font-heading font-semibold border-b-2 flex items-center gap-2 transition-colors ${
-            activeTab === 'ledger'
+          className={`pb-3 px-3 text-sm font-heading font-semibold border-b-2 flex items-center gap-2 transition-colors whitespace-nowrap ${
+            activeTab === 'company'
               ? 'border-indigo-600 text-indigo-600'
               : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
           }`}
         >
-          <FileText className="w-4 h-4" />
-          <span>Invoices Ledger</span>
-          <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-medium">
-            {invoices.length}
+          <Building2 className="w-4 h-4" />
+          <span>Company Invoices</span>
+          <span className="text-xs bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full font-medium">
+            {companyInvoiceCount}
+          </span>
+        </button>
+
+        <button
+          onClick={() => {
+            setActiveTab('personal');
+            setSearchParams((prev) => {
+              const next = new URLSearchParams(prev);
+              next.set('tab', 'personal');
+              return next;
+            });
+          }}
+          className={`pb-3 px-3 text-sm font-heading font-semibold border-b-2 flex items-center gap-2 transition-colors whitespace-nowrap ${
+            activeTab === 'personal'
+              ? 'border-purple-600 text-purple-600'
+              : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+          }`}
+        >
+          <User className="w-4 h-4" />
+          <span>Personal Invoices</span>
+          <span className="text-xs bg-purple-50 text-purple-700 px-2 py-0.5 rounded-full font-medium">
+            {personalInvoiceCount}
           </span>
         </button>
 
@@ -1029,7 +1173,7 @@ const InvoiceList: React.FC = () => {
               return next;
             });
           }}
-          className={`pb-3 px-3 text-sm font-heading font-semibold border-b-2 flex items-center gap-2 transition-colors ${
+          className={`pb-3 px-3 text-sm font-heading font-semibold border-b-2 flex items-center gap-2 transition-colors whitespace-nowrap ${
             activeTab === 'credit_notes'
               ? 'border-red-600 text-red-600'
               : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
@@ -1051,7 +1195,7 @@ const InvoiceList: React.FC = () => {
               return next;
             });
           }}
-          className={`pb-3 px-3 text-sm font-heading font-semibold border-b-2 flex items-center gap-2 transition-colors ${
+          className={`pb-3 px-3 text-sm font-heading font-semibold border-b-2 flex items-center gap-2 transition-colors whitespace-nowrap ${
             activeTab === 'recurring'
               ? 'border-indigo-600 text-indigo-600'
               : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
@@ -1065,8 +1209,8 @@ const InvoiceList: React.FC = () => {
         </button>
       </div>
 
-      {/* ======================= TAB 1: INVOICES LEDGER ======================= */}
-      {activeTab === 'ledger' && (
+      {/* ======================= TAB 1 & 2: COMPANY / PERSONAL INVOICES LEDGER ======================= */}
+      {(activeTab === 'company' || activeTab === 'personal') && (
         <div className="space-y-4">
           {/* Search and Filters Bar */}
           <div className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-3">
@@ -1074,7 +1218,7 @@ const InvoiceList: React.FC = () => {
               <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search by invoice #, client, date..."
+                placeholder={`Search ${activeTab === 'company' ? 'Company' : 'Personal'} invoices...`}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-9 pr-8 py-2 text-sm bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all placeholder:text-gray-400"
@@ -1094,8 +1238,8 @@ const InvoiceList: React.FC = () => {
                 <Filter className="w-3.5 h-3.5 text-gray-400" />
                 <span>Status:</span>
               </div>
-              <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg text-xs">
-                {(['All', 'Paid', 'Pending', 'Hold', 'Cancelled'] as const).map((s) => (
+              <div className="flex flex-wrap items-center gap-1 bg-gray-100 p-1 rounded-lg text-xs">
+                {(['All', 'Paid', 'Partially Paid', 'Pending', 'Hold', 'Cancelled'] as const).map((s) => (
                   <button
                     key={s}
                     onClick={() => setStatusFilter(s)}
@@ -1104,20 +1248,6 @@ const InvoiceList: React.FC = () => {
                     }`}
                   >
                     {s}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg text-xs ml-2">
-                {(['All', 'COMPANY', 'PERSONAL'] as const).map((t) => (
-                  <button
-                    key={t}
-                    onClick={() => setTypeFilter(t)}
-                    className={`px-2.5 py-1 rounded-md font-medium transition-all ${
-                      typeFilter === t ? 'bg-white text-gray-900 shadow-2xs' : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    {t === 'All' ? 'All Types' : t === 'COMPANY' ? 'Company' : 'Personal'}
                   </button>
                 ))}
               </div>
@@ -1155,8 +1285,14 @@ const InvoiceList: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-sm">
-                  {filteredInvoices.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-indigo-50/20 transition-colors">
+                  {filteredInvoices.map((inv) => {
+                    const paidAmt = getInvoicePaidAmount(inv);
+                    const balanceAmt = getInvoiceBalance(inv);
+                    const canRecordPayment =
+                      inv.status === 'Pending' || inv.status === 'Overdue' || inv.status === 'Partially Paid';
+
+                    return (
+                    <tr key={`${inv.type}-${inv.id}`} className="hover:bg-indigo-50/20 transition-colors">
                       {/* 1. Invoice Number */}
                       <td className="py-3.5 px-4 font-semibold text-gray-900 whitespace-nowrap">
                         <div className="flex items-center gap-2">
@@ -1176,8 +1312,15 @@ const InvoiceList: React.FC = () => {
                       </td>
 
                       {/* 4. Amount */}
-                      <td className="py-3.5 px-4 font-bold text-gray-900 whitespace-nowrap text-sm">
-                        ₹{inv.amount.toLocaleString()}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <div className="font-bold text-gray-900 text-sm">
+                          ₹{inv.amount.toLocaleString()}
+                        </div>
+                        {(inv.status === 'Partially Paid' || (paidAmt > 0 && paidAmt < inv.amount)) && (
+                          <div className="text-[11px] text-indigo-700 font-medium mt-0.5">
+                            Paid: ₹{paidAmt.toLocaleString()} • Bal: ₹{balanceAmt.toLocaleString()}
+                          </div>
+                        )}
                       </td>
 
                       {/* 5. Invoice Type */}
@@ -1193,27 +1336,43 @@ const InvoiceList: React.FC = () => {
                         </span>
                       </td>
 
-                      {/* 6. Option to change Status (Paid/Pending/Hold/Cancelled) */}
+                      {/* 6. Option to change Status (Paid/Partially Paid/Pending/Hold/Cancelled) */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <select
-                          value={inv.status}
-                          onChange={(e) => handleStatusChange(inv.id, e.target.value as Invoice['status'])}
-                          className={`text-xs font-semibold px-2.5 py-1 rounded-lg border cursor-pointer focus:outline-none focus:ring-2 focus:ring-offset-1 transition-all ${
-                            inv.status === 'Paid'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 focus:ring-emerald-400'
-                              : inv.status === 'Pending'
-                              ? 'bg-amber-50 text-amber-700 border-amber-200 focus:ring-amber-400'
-                              : inv.status === 'Hold'
-                              ? 'bg-blue-50 text-blue-700 border-blue-200 focus:ring-blue-400'
-                              : 'bg-rose-50 text-rose-700 border-rose-200 focus:ring-rose-400'
-                          }`}
-                          title="Click to change status"
-                        >
-                          <option value="Paid">Paid</option>
-                          <option value="Pending">Pending</option>
-                          <option value="Hold">Hold</option>
-                          <option value="Cancelled">Cancelled</option>
-                        </select>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={inv.status}
+                            onChange={(e) => handleStatusChange(inv, e.target.value as Invoice['status'])}
+                            className={`text-xs font-semibold px-2.5 py-1 rounded-lg border cursor-pointer focus:outline-none focus:ring-2 focus:ring-offset-1 transition-all ${
+                              inv.status === 'Paid'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 focus:ring-emerald-400'
+                                : inv.status === 'Partially Paid'
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200 focus:ring-indigo-400'
+                                : inv.status === 'Pending'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200 focus:ring-amber-400'
+                                : inv.status === 'Hold'
+                                ? 'bg-blue-50 text-blue-700 border-blue-200 focus:ring-blue-400'
+                                : 'bg-rose-50 text-rose-700 border-rose-200 focus:ring-rose-400'
+                            }`}
+                            title="Click to change status"
+                          >
+                            <option value="Paid">Paid</option>
+                            <option value="Partially Paid">Partially Paid</option>
+                            <option value="Pending">Pending</option>
+                            <option value="Hold">Hold</option>
+                            <option value="Cancelled">Cancelled</option>
+                          </select>
+                          {canRecordPayment && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenPaymentModal(inv)}
+                              className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition-colors flex items-center gap-0.5"
+                              title="Record partial or installment payment"
+                            >
+                              <IndianRupee className="w-3 h-3" />
+                              <span className="hidden xl:inline">Pay</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
 
                       {/* 7. Actions: Edit Option, Download PDF option, Delete Option */}
@@ -1251,7 +1410,7 @@ const InvoiceList: React.FC = () => {
 
                           {/* Delete Option */}
                           <button
-                            onClick={() => handleDeleteInvoice(inv.id)}
+                            onClick={() => handleDeleteInvoice(inv)}
                             className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 border border-transparent hover:border-red-200 transition-colors shadow-2xs"
                             title={`Delete Invoice #${inv.id}`}
                           >
@@ -1260,7 +1419,8 @@ const InvoiceList: React.FC = () => {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
 
                   {filteredInvoices.length === 0 && (
                     <tr>
@@ -1737,6 +1897,8 @@ const InvoiceList: React.FC = () => {
                       className={`w-full border rounded-lg px-3 py-2 text-sm font-semibold focus:outline-none focus:ring-2 shadow-2xs transition-all ${
                         editInvoiceForm.status === 'Paid'
                           ? 'bg-emerald-50 text-emerald-800 border-emerald-300 focus:ring-emerald-500'
+                          : editInvoiceForm.status === 'Partially Paid'
+                          ? 'bg-indigo-50 text-indigo-800 border-indigo-300 focus:ring-indigo-500'
                           : editInvoiceForm.status === 'Pending'
                           ? 'bg-amber-50 text-amber-800 border-amber-300 focus:ring-amber-500'
                           : editInvoiceForm.status === 'Hold'
@@ -1745,12 +1907,39 @@ const InvoiceList: React.FC = () => {
                       }`}
                     >
                       <option value="Paid">Paid</option>
+                      <option value="Partially Paid">Partially Paid</option>
                       <option value="Pending">Pending</option>
                       <option value="Hold">Hold</option>
                       <option value="Cancelled">Cancelled</option>
                     </select>
                   </div>
                 </div>
+
+                {editInvoiceForm.status === 'Partially Paid' && (
+                  <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-indigo-950">
+                        Paid Amount Received (₹)
+                      </label>
+                      <p className="text-[11px] text-indigo-700/80">
+                        Enter total amount received so far against this invoice.
+                      </p>
+                    </div>
+                    <input
+                      type="number"
+                      min={1}
+                      step="any"
+                      value={editInvoiceForm.paidAmount ?? ''}
+                      onChange={(e) =>
+                        setEditInvoiceForm({
+                          ...editInvoiceForm,
+                          paidAmount: parseFloat(e.target.value) || 0,
+                        })
+                      }
+                      className="w-full sm:w-44 bg-white border border-indigo-300 rounded-lg px-3 py-1.5 text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                )}
 
                 {/* Billing Entity & Place of Supply (Balanced 2-Column Section) */}
                 <div className="pt-3 border-t border-gray-200/80 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2806,6 +2995,132 @@ const InvoiceList: React.FC = () => {
                   className="px-6 py-2 bg-indigo-600 text-white rounded-lg text-xs font-semibold hover:bg-indigo-700 active:bg-indigo-800 shadow-sm transition-colors"
                 >
                   {editingTemplate ? 'Save Changes' : 'Create Retainer Profile'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======================= MODAL: RECORD PARTIAL / INSTALLMENT PAYMENT ======================= */}
+      {paymentModalInvoice && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-gray-200 animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-6 py-4 border-b border-gray-200 bg-gray-50/60 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
+                  <IndianRupee className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-heading font-bold text-gray-900">Record Payment</h3>
+                  <p className="text-[11px] text-gray-500">
+                    Invoice #{paymentModalInvoice.id} • {paymentModalInvoice.client}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentModalInvoice(null)}
+                className="text-gray-400 hover:text-gray-700 p-1.5 rounded-lg hover:bg-gray-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePartialPayment} className="p-6 space-y-4 text-xs">
+              {paymentError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 font-medium flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                  <span>{paymentError}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-2.5 bg-gray-50 p-3 rounded-xl border border-gray-200 text-center">
+                <div>
+                  <span className="text-[10px] text-gray-500 uppercase font-semibold block">Invoice Total</span>
+                  <span className="font-bold text-sm text-gray-900">
+                    ₹{paymentModalInvoice.amount.toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-emerald-600 uppercase font-semibold block">Already Paid</span>
+                  <span className="font-bold text-sm text-emerald-700">
+                    ₹{getInvoicePaidAmount(paymentModalInvoice).toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-amber-600 uppercase font-semibold block">Balance Due</span>
+                  <span className="font-bold text-sm text-amber-700">
+                    ₹{getInvoiceBalance(paymentModalInvoice).toLocaleString()}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1.5">
+                  Amount Received Now (₹) <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={paymentReceivedInput}
+                  onChange={(e) => {
+                    setPaymentReceivedInput(e.target.value);
+                    setPaymentError(null);
+                  }}
+                  placeholder="Enter partial or full amount received"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  autoFocus
+                />
+                {Number(paymentReceivedInput) > 0 && (
+                  <p className="text-[11px] text-gray-500 mt-1.5">
+                    New Total Paid:{' '}
+                    <strong className="text-gray-900">
+                      ₹{(getInvoicePaidAmount(paymentModalInvoice) + Number(paymentReceivedInput)).toLocaleString()}
+                    </strong>{' '}
+                    • New Balance:{' '}
+                    <strong className="text-indigo-700">
+                      ₹{Math.max(0, getInvoiceBalance(paymentModalInvoice) - Number(paymentReceivedInput)).toLocaleString()}
+                    </strong>
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1.5">Payment Date</label>
+                <input
+                  type="date"
+                  value={paymentDateInput}
+                  onChange={(e) => setPaymentDateInput(e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1.5">Payment Reference / Notes</label>
+                <input
+                  type="text"
+                  value={paymentNotesInput}
+                  onChange={(e) => setPaymentNotesInput(e.target.value)}
+                  placeholder="e.g. NEFT Ref #12345, Part 1 advance"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-gray-200 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPaymentModalInvoice(null)}
+                  className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg font-semibold hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-emerald-600 text-white rounded-lg font-semibold hover:bg-emerald-700 shadow-sm"
+                >
+                  Save Payment
                 </button>
               </div>
             </form>

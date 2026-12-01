@@ -21,13 +21,14 @@ const InvoiceForm: React.FC = () => {
   const [clients, setClients] = useState<Client[]>(() => getStoredClients());
   const [recurringTemplates, setRecurringTemplates] = useState<RecurringInvoiceTemplate[]>(() => getStoredRecurringTemplates());
 
+  const initialTypeParam = searchParams.get('type') === 'PERSONAL' ? 'PERSONAL' : 'COMPANY';
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
-  const [type, setType] = useState<'COMPANY' | 'PERSONAL'>('COMPANY');
+  const [type, setType] = useState<'COMPANY' | 'PERSONAL'>(initialTypeParam);
   const [selectedClient, setSelectedClient] = useState<string>('');
   const initialDate = new Date().toISOString().slice(0, 10);
   const [invoiceDate, setInvoiceDate] = useState<string>(initialDate);
   const [invoiceNumber, setInvoiceNumber] = useState<string>(() =>
-    getNextInvoiceNumber(getStoredInvoices(), initialDate)
+    getNextInvoiceNumber(getStoredInvoices(), initialDate, initialTypeParam)
   );
   const [isInvoiceNumberEdited, setIsInvoiceNumberEdited] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
@@ -45,7 +46,7 @@ const InvoiceForm: React.FC = () => {
       setClients(getStoredClients());
       setRecurringTemplates(getStoredRecurringTemplates());
       if (!isInvoiceNumberEdited) {
-        setInvoiceNumber(getNextInvoiceNumber(getStoredInvoices(), invoiceDate));
+        setInvoiceNumber(getNextInvoiceNumber(getStoredInvoices(), invoiceDate, type));
       }
     };
     window.addEventListener('clients_updated', handleSync);
@@ -58,7 +59,7 @@ const InvoiceForm: React.FC = () => {
       window.removeEventListener('invoices_updated', handleSync);
       window.removeEventListener('storage', handleSync);
     };
-  }, [invoiceDate, isInvoiceNumberEdited]);
+  }, [invoiceDate, isInvoiceNumberEdited, type]);
 
   // Pre-fill from converted Proposal or query parameters
   useEffect(() => {
@@ -68,7 +69,12 @@ const InvoiceForm: React.FC = () => {
     const typeParam = searchParams.get('type');
 
     if (clientParam) setSelectedClient(clientParam);
-    if (typeParam === 'COMPANY' || typeParam === 'PERSONAL') setType(typeParam);
+    if (typeParam === 'COMPANY' || typeParam === 'PERSONAL') {
+      setType(typeParam);
+      if (!isInvoiceNumberEdited) {
+        setInvoiceNumber(getNextInvoiceNumber(getStoredInvoices(), invoiceDate, typeParam));
+      }
+    }
     if (descParam || rateParam) {
       setItems([
         {
@@ -108,6 +114,9 @@ const InvoiceForm: React.FC = () => {
     if (!t) return;
 
     setType(t.type);
+    if (!isInvoiceNumberEdited) {
+      setInvoiceNumber(getNextInvoiceNumber(getStoredInvoices(), invoiceDate, t.type));
+    }
     setSelectedClient(t.clientName);
     setNotes(t.notes || '');
     if (t.isInterState !== undefined) {
@@ -169,8 +178,16 @@ const InvoiceForm: React.FC = () => {
     }
 
     const currentInvoices = getStoredInvoices();
-    if (currentInvoices.some((inv) => inv.id.trim().toLowerCase() === trimmedInvoiceNumber.toLowerCase())) {
-      alert(`Invoice number "${trimmedInvoiceNumber}" already exists. Please use a unique invoice number.`);
+    if (
+      currentInvoices.some(
+        (inv) =>
+          (inv.type || 'COMPANY') === type &&
+          inv.id.trim().toLowerCase() === trimmedInvoiceNumber.toLowerCase()
+      )
+    ) {
+      alert(
+        `${type === 'COMPANY' ? 'Company' : 'Personal'} invoice number "${trimmedInvoiceNumber}" already exists. Please use a unique invoice number.`
+      );
       return;
     }
 
@@ -188,6 +205,7 @@ const InvoiceForm: React.FC = () => {
       isInterState,
       amount: total,
       status,
+      paidAmount: status === 'Paid' ? total : 0,
       recurringTemplateId: selectedTemplateId || undefined,
       notes: notes || undefined,
     };
@@ -219,7 +237,7 @@ const InvoiceForm: React.FC = () => {
       saveStoredRecurringTemplates([newTemplate, ...currentTemplates]);
     }
 
-    navigate('/invoices');
+    navigate(type === 'PERSONAL' ? '/invoices?tab=personal' : '/invoices?tab=company');
   };
 
   return (
@@ -295,7 +313,12 @@ const InvoiceForm: React.FC = () => {
                 name="type"
                 className="peer sr-only"
                 checked={type === 'COMPANY'}
-                onChange={() => setType('COMPANY')}
+                onChange={() => {
+                  setType('COMPANY');
+                  if (!isInvoiceNumberEdited) {
+                    setInvoiceNumber(getNextInvoiceNumber(getStoredInvoices(), invoiceDate, 'COMPANY'));
+                  }
+                }}
               />
               <div className="p-4 border border-gray-200 rounded-xl text-left peer-checked:border-indigo-600 peer-checked:bg-indigo-50/70 peer-checked:text-indigo-950 transition-all hover:bg-gray-50/80">
                 <div className="font-heading font-semibold text-sm">Company</div>
@@ -309,7 +332,12 @@ const InvoiceForm: React.FC = () => {
                 name="type"
                 className="peer sr-only"
                 checked={type === 'PERSONAL'}
-                onChange={() => setType('PERSONAL')}
+                onChange={() => {
+                  setType('PERSONAL');
+                  if (!isInvoiceNumberEdited) {
+                    setInvoiceNumber(getNextInvoiceNumber(getStoredInvoices(), invoiceDate, 'PERSONAL'));
+                  }
+                }}
               />
               <div className="p-4 border border-gray-200 rounded-xl text-left peer-checked:border-indigo-600 peer-checked:bg-indigo-50/70 peer-checked:text-indigo-950 transition-all hover:bg-gray-50/80">
                 <div className="font-heading font-semibold text-sm">Personal</div>
@@ -352,7 +380,7 @@ const InvoiceForm: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setIsInvoiceNumberEdited(false);
-                    setInvoiceNumber(getNextInvoiceNumber(getStoredInvoices(), invoiceDate));
+                    setInvoiceNumber(getNextInvoiceNumber(getStoredInvoices(), invoiceDate, type));
                   }}
                   className="text-[11px] font-semibold text-indigo-600 hover:underline"
                 >
@@ -371,7 +399,7 @@ const InvoiceForm: React.FC = () => {
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <p className="text-[11px] text-gray-400 mt-1">
-              Editable starting serial; next invoice auto-increments.
+              Separate {type === 'COMPANY' ? 'Company' : 'Personal'} series; editable starting serial.
             </p>
           </div>
 
@@ -387,7 +415,7 @@ const InvoiceForm: React.FC = () => {
                 const nextDate = e.target.value;
                 setInvoiceDate(nextDate);
                 if (!isInvoiceNumberEdited && nextDate) {
-                  setInvoiceNumber(getNextInvoiceNumber(getStoredInvoices(), nextDate));
+                  setInvoiceNumber(getNextInvoiceNumber(getStoredInvoices(), nextDate, type));
                 }
               }}
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"

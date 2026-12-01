@@ -24,7 +24,10 @@ export interface Invoice {
   sgst?: number;
   igst?: number;
   isInterState?: boolean;
-  status: 'Paid' | 'Pending' | 'Hold' | 'Cancelled' | 'Draft' | 'Overdue';
+  status: 'Paid' | 'Partially Paid' | 'Pending' | 'Hold' | 'Cancelled' | 'Draft' | 'Overdue';
+  paidAmount?: number;
+  lastPaymentDate?: string;
+  paymentNotes?: string;
   type: 'COMPANY' | 'PERSONAL';
   items: InvoiceLineItem[];
   recurringTemplateId?: string;
@@ -314,21 +317,52 @@ export const saveStoredRecurringTemplates = (templates: RecurringInvoiceTemplate
 };
 
 /**
- * Generate next sequence number in Indian financial year format, e.g. 0023/2026-27
+ * Returns the effective collected amount for an invoice (supports Paid and Partially Paid).
  */
-export const getNextInvoiceNumber = (existingInvoices: Invoice[], dateStr: string = new Date().toISOString()): string => {
+export const getInvoicePaidAmount = (inv: Invoice): number => {
+  const total = Number(inv.amount) || 0;
+  if (inv.status === 'Paid') {
+    return inv.paidAmount !== undefined ? Math.min(total, Math.max(0, Number(inv.paidAmount) || 0)) : total;
+  }
+  if (inv.status === 'Partially Paid') {
+    return Math.min(total, Math.max(0, Number(inv.paidAmount) || 0));
+  }
+  return 0;
+};
+
+/**
+ * Returns remaining receivable balance for an unpaid/partially-paid invoice.
+ */
+export const getInvoiceBalance = (inv: Invoice): number => {
+  if (inv.status === 'Cancelled' || inv.status === 'Hold' || inv.status === 'Paid') {
+    return 0;
+  }
+  const total = Number(inv.amount) || 0;
+  return Math.max(0, total - getInvoicePaidAmount(inv));
+};
+
+/**
+ * Generate next sequence number in Indian financial year format, e.g. 0001/2026-27,
+ * tracked independently per billing entity type ('COMPANY' vs 'PERSONAL').
+ */
+export const getNextInvoiceNumber = (
+  existingInvoices: Invoice[],
+  dateStr: string = new Date().toISOString(),
+  type: 'COMPANY' | 'PERSONAL' = 'COMPANY'
+): string => {
   const d = new Date(dateStr);
-  const year = d.getFullYear();
-  const month = d.getMonth() + 1; // 1-12
+  const year = isNaN(d.getFullYear()) ? new Date().getFullYear() : d.getFullYear();
+  const month = isNaN(d.getMonth()) ? new Date().getMonth() + 1 : d.getMonth() + 1; // 1-12
   
   // Financial year runs April to March in India
   const fyStart = month >= 4 ? year : year - 1;
   const fyEnd = (fyStart + 1) % 100;
   const fySuffix = `${fyStart}-${fyEnd < 10 ? '0' : ''}${fyEnd}`;
 
-  // Find max number for this FY
-  let maxSeq = 0; // starts at 0001 when no invoices exist for the FY
+  // Find max number for this FY and billing entity type
+  let maxSeq = 0; // starts at 0001 when no invoices exist for this entity & FY
   existingInvoices.forEach((inv) => {
+    if ((inv.type || 'COMPANY') !== type) return;
     if (inv.id && inv.id.includes(`/${fySuffix}`)) {
       const match = inv.id.match(/^(\d+)\//);
       if (match) {

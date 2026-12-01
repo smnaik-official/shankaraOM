@@ -28,6 +28,8 @@ import {
   getStoredInvoices,
   getStoredRecurringTemplates,
   getStoredCreditNotes,
+  getInvoicePaidAmount,
+  getInvoiceBalance,
 } from '../data/invoices';
 import { getStoredExpenses } from '../data/expenses';
 import { getStoredClients } from './ClientList';
@@ -92,36 +94,46 @@ const Dashboard: React.FC = () => {
     return () => events.forEach((ev) => window.removeEventListener(ev, refresh));
   }, []);
 
-  // Total Expenses for Current Month (Nov 2026)
+  const currentYm = new Date().toISOString().slice(0, 7);
+
+  // Total Expenses for Current Month
   const currentMonthExpenses = useMemo(() => {
-    return expenses.filter((e) => e.date.startsWith('2026-11'));
-  }, [expenses]);
+    return expenses.filter((e) => (e.date || '').startsWith(currentYm));
+  }, [expenses, currentYm]);
 
   const totalExpenseThisMonth = useMemo(() => {
     return currentMonthExpenses.reduce((sum, e) => sum + e.amount, 0);
   }, [currentMonthExpenses]);
 
-  // Total collected (Paid invoices)
+  // Total collected (Paid + Partially Paid invoices)
   const totalPaidRevenue = useMemo(() => {
     return invoices
-      .filter((inv) => inv.status === 'Paid')
-      .reduce((sum, inv) => sum + inv.amount, 0);
+      .filter((inv) => inv.status === 'Paid' || inv.status === 'Partially Paid')
+      .reduce((sum, inv) => sum + getInvoicePaidAmount(inv), 0);
   }, [invoices]);
 
   const paidCount = useMemo(() => {
     return invoices.filter((inv) => inv.status === 'Paid').length;
   }, [invoices]);
 
-  // Outstanding Receivables (Pending / Overdue invoices)
+  const partiallyPaidCount = useMemo(() => {
+    return invoices.filter((inv) => inv.status === 'Partially Paid').length;
+  }, [invoices]);
+
+  // Outstanding Receivables (Pending / Overdue / Partially Paid remaining balances)
   const totalPendingReceivables = useMemo(() => {
     return invoices
-      .filter((inv) => inv.status === 'Pending' || inv.status === 'Overdue')
-      .reduce((sum, inv) => sum + inv.amount, 0);
+      .filter((inv) => inv.status === 'Pending' || inv.status === 'Overdue' || inv.status === 'Partially Paid')
+      .reduce((sum, inv) => sum + getInvoiceBalance(inv), 0);
   }, [invoices]);
 
   const pendingCount = useMemo(() => {
-    return invoices.filter((inv) => inv.status === 'Pending' || inv.status === 'Overdue').length;
+    return invoices.filter((inv) => inv.status === 'Pending' || inv.status === 'Overdue' || inv.status === 'Partially Paid').length;
   }, [invoices]);
+
+  const activeClientsCount = useMemo(() => {
+    return clients.filter((c) => c.isActive !== false).length;
+  }, [clients]);
 
   // Billing Entity Split (Company vs Personal)
   const companyInvoiceTotal = useMemo(() => {
@@ -233,9 +245,9 @@ const Dashboard: React.FC = () => {
             <div className="flex items-center gap-1.5 mt-1.5">
               <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3" />
-                {paidCount} Settled
+                {paidCount} Settled{partiallyPaidCount > 0 ? ` • ${partiallyPaidCount} Partial` : ''}
               </span>
-              <span className="text-[11px] text-gray-400">Paid in full</span>
+              <span className="text-[11px] text-gray-400">Collected</span>
             </div>
           </div>
         </div>
@@ -299,12 +311,12 @@ const Dashboard: React.FC = () => {
             </div>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-bold text-gray-900">{clients.length} Clients</div>
+            <div className="text-2xl font-bold text-gray-900">{activeClientsCount} Active</div>
             <div className="flex items-center gap-1.5 mt-1.5">
               <span className="text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-100 px-2 py-0.5 rounded-full">
-                Retainer & Ad-hoc
+                {clients.length} Total Served
               </span>
-              <span className="text-[11px] text-gray-400">Engaged</span>
+              <span className="text-[11px] text-gray-400">Clients</span>
             </div>
           </div>
         </div>
@@ -462,7 +474,7 @@ const Dashboard: React.FC = () => {
 
             <div className="divide-y divide-gray-100">
               {recentInvoices.map((inv) => (
-                <div key={inv.id} className="p-3.5 flex items-center justify-between hover:bg-gray-50/60 transition-colors">
+                <div key={`${inv.type}-${inv.id}`} className="p-3.5 flex items-center justify-between hover:bg-gray-50/60 transition-colors">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center flex-shrink-0 text-indigo-600">
                       <FileText className="w-4 h-4" />
@@ -492,10 +504,14 @@ const Dashboard: React.FC = () => {
                       className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md mt-1 ${
                         inv.status === 'Paid'
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : inv.status === 'Partially Paid'
+                          ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
                           : 'bg-amber-50 text-amber-700 border border-amber-200'
                       }`}
                     >
-                      {inv.status}
+                      {inv.status === 'Partially Paid'
+                        ? `Partial (Bal ₹${getInvoiceBalance(inv).toLocaleString()})`
+                        : inv.status}
                     </span>
                   </div>
                 </div>

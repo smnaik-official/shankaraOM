@@ -12,6 +12,7 @@ import {
   MapPin,
   AlertTriangle,
   CheckCircle2,
+  Users,
 } from 'lucide-react';
 
 export interface Client {
@@ -22,6 +23,7 @@ export interface Client {
   gstin: string;
   address?: string;
   state?: string;
+  isActive?: boolean;
 }
 
 export const initialClients: Client[] = [
@@ -105,6 +107,7 @@ export const saveStoredClients = (clients: Client[]) => {
 const ClientList: React.FC = () => {
   const [clients, setClients] = useState<Client[]>(() => getStoredClients());
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [clientToDelete, setClientToDelete] = useState<Client | null>(null);
@@ -118,6 +121,7 @@ const ClientList: React.FC = () => {
     gstin: '',
     address: '',
     state: '',
+    isActive: true,
   });
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -151,6 +155,7 @@ const ClientList: React.FC = () => {
       gstin: '',
       address: '',
       state: '',
+      isActive: true,
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -165,6 +170,7 @@ const ClientList: React.FC = () => {
       gstin: client.gstin,
       address: client.address || '',
       state: client.state || '',
+      isActive: client.isActive !== false,
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -196,6 +202,7 @@ const ClientList: React.FC = () => {
               gstin: formData.gstin?.trim().toUpperCase() || '',
               address: formData.address?.trim() || '',
               state: formData.state?.trim() || '',
+              isActive: formData.isActive !== false,
             } as Client)
           : c
       );
@@ -212,6 +219,7 @@ const ClientList: React.FC = () => {
         gstin: formData.gstin?.trim().toUpperCase() || '',
         address: formData.address?.trim() || '',
         state: formData.state?.trim() || '',
+        isActive: formData.isActive !== false,
       };
       const updated = [newClient, ...clients];
       setClients(updated);
@@ -220,6 +228,24 @@ const ClientList: React.FC = () => {
     }
 
     handleCloseModal();
+  };
+
+  const handleToggleClientActive = (clientId: string) => {
+    let toggledName = '';
+    let nextActive = true;
+    const updated = clients.map((c) => {
+      if (c.id === clientId) {
+        nextActive = c.isActive === false;
+        toggledName = c.name;
+        return { ...c, isActive: nextActive };
+      }
+      return c;
+    });
+    setClients(updated);
+    saveStoredClients(updated);
+    if (toggledName) {
+      showToast(`${toggledName} marked as ${nextActive ? 'Active' : 'Inactive'}.`);
+    }
   };
 
   const handleConfirmDelete = () => {
@@ -231,8 +257,16 @@ const ClientList: React.FC = () => {
     setClientToDelete(null);
   };
 
-  // Filtered clients based on search query
+  const totalClientsServed = clients.length;
+  const activeClientsCount = clients.filter((c) => c.isActive !== false).length;
+  const inactiveClientsCount = clients.filter((c) => c.isActive === false).length;
+
+  // Filtered clients based on status & search query
   const filteredClients = clients.filter((client) => {
+    const isClientActive = client.isActive !== false;
+    if (statusFilter === 'active' && !isClientActive) return false;
+    if (statusFilter === 'inactive' && isClientActive) return false;
+
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase().trim();
     return (
@@ -268,6 +302,54 @@ const ClientList: React.FC = () => {
         </button>
       </div>
 
+      {/* Client Tracking Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div
+          onClick={() => setStatusFilter('all')}
+          className={`bg-white p-4 rounded-xl border shadow-2xs cursor-pointer transition-all flex items-center justify-between ${
+            statusFilter === 'all' ? 'border-indigo-300 ring-1 ring-indigo-200' : 'border-gray-200 hover:border-gray-300'
+          }`}
+        >
+          <div>
+            <span className="text-xs font-semibold text-gray-500">Total Clients Served</span>
+            <div className="text-2xl font-bold font-heading text-gray-900 mt-1">{totalClientsServed}</div>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <Users className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div
+          onClick={() => setStatusFilter('active')}
+          className={`bg-white p-4 rounded-xl border shadow-2xs cursor-pointer transition-all flex items-center justify-between ${
+            statusFilter === 'active' ? 'border-emerald-300 ring-1 ring-emerald-200' : 'border-gray-200 hover:border-gray-300'
+          }`}
+        >
+          <div>
+            <span className="text-xs font-semibold text-gray-500">Currently Active</span>
+            <div className="text-2xl font-bold font-heading text-emerald-700 mt-1">{activeClientsCount}</div>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div
+          onClick={() => setStatusFilter('inactive')}
+          className={`bg-white p-4 rounded-xl border shadow-2xs cursor-pointer transition-all flex items-center justify-between ${
+            statusFilter === 'inactive' ? 'border-gray-400 ring-1 ring-gray-300' : 'border-gray-200 hover:border-gray-300'
+          }`}
+        >
+          <div>
+            <span className="text-xs font-semibold text-gray-500">Inactive / Past Clients</span>
+            <div className="text-2xl font-bold font-heading text-gray-600 mt-1">{inactiveClientsCount}</div>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-gray-100 text-gray-500 flex items-center justify-center">
+            <Building className="w-5 h-5" />
+          </div>
+        </div>
+      </div>
+
       {/* Search and Overview Bar */}
       <div className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="relative w-full sm:w-80">
@@ -290,8 +372,39 @@ const ClientList: React.FC = () => {
           )}
         </div>
 
-        <div className="text-xs font-medium text-gray-500 flex items-center gap-2">
-          <span>Showing <strong className="text-gray-900 font-semibold">{filteredClients.length}</strong> of {clients.length} clients</span>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg text-xs">
+            <button
+              type="button"
+              onClick={() => setStatusFilter('all')}
+              className={`px-2.5 py-1 rounded-md font-medium transition-all ${
+                statusFilter === 'all' ? 'bg-white text-gray-900 shadow-2xs' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              All ({totalClientsServed})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('active')}
+              className={`px-2.5 py-1 rounded-md font-medium transition-all ${
+                statusFilter === 'active' ? 'bg-white text-emerald-700 shadow-2xs font-semibold' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Active ({activeClientsCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('inactive')}
+              className={`px-2.5 py-1 rounded-md font-medium transition-all ${
+                statusFilter === 'inactive' ? 'bg-white text-gray-800 shadow-2xs font-semibold' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Inactive ({inactiveClientsCount})
+            </button>
+          </div>
+          <span className="text-xs font-medium text-gray-500">
+            Showing <strong className="text-gray-900 font-semibold">{filteredClients.length}</strong> of {clients.length}
+          </span>
         </div>
       </div>
 
@@ -305,19 +418,28 @@ const ClientList: React.FC = () => {
                 <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4">Phone</th>
                 <th className="py-3 px-4">GSTIN</th>
+                <th className="py-3 px-4 text-center">Status</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-sm">
-              {filteredClients.map((client) => (
+              {filteredClients.map((client) => {
+                const isClientActive = client.isActive !== false;
+                return (
                 <tr key={client.id} className="hover:bg-gray-50/80 transition-colors group">
                   <td className="py-3.5 px-4">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center flex-shrink-0 text-indigo-600">
+                      <div className={`w-8 h-8 rounded-lg border flex items-center justify-center flex-shrink-0 ${
+                        isClientActive
+                          ? 'bg-indigo-50 border-indigo-100 text-indigo-600'
+                          : 'bg-gray-100 border-gray-200 text-gray-400'
+                      }`}>
                         <Building className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="font-heading font-semibold text-gray-900">{client.name}</div>
+                        <div className={`font-heading font-semibold ${isClientActive ? 'text-gray-900' : 'text-gray-500'}`}>
+                          {client.name}
+                        </div>
                         {client.address && (
                           <div className="text-xs text-gray-500 flex items-center gap-1 mt-0.5" title={client.address}>
                             <MapPin className="w-3 h-3 text-gray-400 flex-shrink-0" />
@@ -362,6 +484,29 @@ const ClientList: React.FC = () => {
                       <span className="text-gray-400 italic text-xs">Unregistered</span>
                     )}
                   </td>
+                  <td className="py-3.5 px-4 text-center">
+                    <div className="flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isClientActive}
+                        onClick={() => handleToggleClientActive(client.id)}
+                        className={`relative inline-flex h-5 w-10 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-1 ${
+                          isClientActive ? 'bg-emerald-500' : 'bg-gray-300'
+                        }`}
+                        title={isClientActive ? 'Active (click to mark Inactive)' : 'Inactive (click to mark Active)'}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
+                            isClientActive ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                      <span className={`text-[11px] font-semibold w-12 text-left ${isClientActive ? 'text-emerald-700' : 'text-gray-400'}`}>
+                        {isClientActive ? 'Active' : 'Inactive'}
+                      </span>
+                    </div>
+                  </td>
                   <td className="py-3.5 px-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
                       <button
@@ -381,11 +526,12 @@ const ClientList: React.FC = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
 
               {filteredClients.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-12 text-center">
+                  <td colSpan={6} className="py-12 text-center">
                     <div className="max-w-xs mx-auto text-gray-500 space-y-2">
                       <Building className="w-8 h-8 mx-auto text-gray-300" />
                       <p className="font-heading font-semibold text-gray-700">No clients found</p>
@@ -536,6 +682,27 @@ const ClientList: React.FC = () => {
                     onChange={(e) => setFormData({ ...formData, address: e.target.value })}
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 resize-none"
                   />
+                </div>
+
+                {/* Active Client Toggle */}
+                <div className="flex items-center justify-between p-3 bg-gray-50 rounded-xl border border-gray-200">
+                  <div>
+                    <span className="text-xs font-semibold text-gray-800 block">Client Status</span>
+                    <span className="text-[11px] text-gray-500">
+                      Mark as Active if you are currently serving this client
+                    </span>
+                  </div>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.isActive !== false}
+                      onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
+                      className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4"
+                    />
+                    <span className="text-xs font-semibold text-gray-800">
+                      {formData.isActive !== false ? 'Active' : 'Inactive'}
+                    </span>
+                  </label>
                 </div>
               </div>
 

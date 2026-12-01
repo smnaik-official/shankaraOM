@@ -184,6 +184,36 @@ export const mockExpenses: Expense[] = [
 
 const EXPENSES_STORAGE_KEY = 'shankara_expenses_data';
 const EXPENSE_TEMPLATES_STORAGE_KEY = 'shankara_recurring_expense_templates';
+export const STORAGE_KEY_EXPENSE_CATEGORIES = 'shankara_expense_categories';
+
+export const DEFAULT_EXPENSE_CATEGORIES: string[] = [
+  'Payroll',
+  'Office',
+  'IT',
+  'Operations',
+  'Meals',
+  'Travel',
+  'Marketing',
+];
+
+export const getStoredExpenseCategories = (): string[] => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_EXPENSE_CATEGORIES);
+    if (!raw) return DEFAULT_EXPENSE_CATEGORIES;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_EXPENSE_CATEGORIES;
+  } catch {
+    return DEFAULT_EXPENSE_CATEGORIES;
+  }
+};
+
+export const saveStoredExpenseCategories = (cats: string[]): void => {
+  try {
+    localStorage.setItem(STORAGE_KEY_EXPENSE_CATEGORIES, JSON.stringify(cats));
+  } catch (e) {
+    console.error('Failed to save expense categories:', e);
+  }
+};
 
 export const getStoredExpenses = (): Expense[] => {
   try {

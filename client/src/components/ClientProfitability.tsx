@@ -1324,6 +1324,8 @@ export const ClientProfitability: React.FC = () => {
                                       className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
                                         inv.status === 'Paid'
                                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                          : inv.status === 'Partially Paid'
+                                          ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
                                           : inv.status === 'Cancelled'
                                           ? 'bg-gray-100 text-gray-600'
                                           : 'bg-amber-50 text-amber-700 border border-amber-200'

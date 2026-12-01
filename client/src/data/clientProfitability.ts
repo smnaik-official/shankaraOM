@@ -1,5 +1,5 @@
 import { getStoredClients, Client } from '../components/ClientList';
-import { getStoredInvoices, getStoredCreditNotes, Invoice, CreditNote } from './invoices';
+import { getStoredInvoices, getStoredCreditNotes, Invoice, CreditNote, getInvoicePaidAmount } from './invoices';
 import { getStoredSubscriptions, getNormalizedMonthlyInr } from './subscriptions';
 import { getStoredEmployees, Employee } from '../components/Employees';
 import { getStoredExpenses, getStoredExpenseTemplates, Expense } from './expenses';
@@ -664,13 +664,21 @@ export const calculateClientProfitability = (
 
     const netEarnedRevenue = Math.max(0, invoicedGrossRevenue - creditNotesDeduction);
 
-    const cashReceived = validPeriodInvoices
-      .filter((inv) => inv.status === 'Paid')
-      .reduce((sum, inv) => sum + (inv.subtotal ?? (inv.amount - (inv.gst || 0))), 0);
+    const cashReceived = validPeriodInvoices.reduce((sum, inv) => {
+      const netInv = inv.subtotal ?? (inv.amount - (inv.gst || 0));
+      const paidGross = getInvoicePaidAmount(inv);
+      const ratio = inv.amount > 0 ? paidGross / inv.amount : 0;
+      return sum + Math.round(netInv * ratio);
+    }, 0);
 
     const outstandingReceivables = validPeriodInvoices
-      .filter((inv) => inv.status === 'Pending' || inv.status === 'Overdue')
-      .reduce((sum, inv) => sum + (inv.subtotal ?? (inv.amount - (inv.gst || 0))), 0);
+      .filter((inv) => inv.status === 'Pending' || inv.status === 'Overdue' || inv.status === 'Partially Paid')
+      .reduce((sum, inv) => {
+        const netInv = inv.subtotal ?? (inv.amount - (inv.gst || 0));
+        const paidGross = getInvoicePaidAmount(inv);
+        const ratio = inv.amount > 0 ? Math.max(0, inv.amount - paidGross) / inv.amount : 1;
+        return sum + Math.round(netInv * ratio);
+      }, 0);
 
     const cancelledRevenue = cancelledPeriodInvoices.reduce(
       (sum, inv) => sum + (inv.subtotal ?? (inv.amount - (inv.gst || 0))),

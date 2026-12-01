@@ -1,4 +1,4 @@
-import { getStoredInvoices, getStoredRecurringTemplates } from './invoices';
+import { getStoredInvoices, getStoredRecurringTemplates, getInvoiceBalance } from './invoices';
 import { getStoredExpenses, getStoredExpenseTemplates } from './expenses';
 import { getStoredProposals } from './proposals';
 import { getStoredSubscriptions, CURRENCY_SYMBOLS, getDaysUntilRenewal } from './subscriptions';
@@ -153,19 +153,23 @@ export const getActiveNotifications = (targetMonth: string = '2026-11'): AlertNo
   // ==========================================
   // 3a. Client receivables awaiting collection / payment
   invoices
-    .filter((inv) => inv.status === 'Pending')
+    .filter((inv) => inv.status === 'Pending' || inv.status === 'Partially Paid')
     .forEach((inv) => {
-      const notifId = `notif-pay-inv-${inv.id}`;
+      const notifId = `notif-pay-inv-${inv.type}-${inv.id}`;
+      const balance = getInvoiceBalance(inv);
+      const isPartial = inv.status === 'Partially Paid';
       notifications.push({
         id: notifId,
         type: 'PAYMENT_DUE',
-        title: `Payment Pending: Invoice #${inv.id}`,
-        message: `₹${inv.amount.toLocaleString()} from ${inv.client} is pending payment (Billed: ${inv.date}).`,
-        amount: inv.amount,
+        title: `${isPartial ? 'Balance Pending' : 'Payment Pending'}: Invoice #${inv.id}`,
+        message: isPartial
+          ? `₹${balance.toLocaleString()} remaining (of ₹${inv.amount.toLocaleString()}) from ${inv.client} (Billed: ${inv.date}).`
+          : `₹${balance.toLocaleString()} from ${inv.client} is pending payment (Billed: ${inv.date}).`,
+        amount: balance,
         dueDate: inv.date,
-        targetUrl: '/invoices?tab=ledger&status=Pending',
-        targetLabel: 'View Pending Invoice',
-        badgeText: 'Receivable Due',
+        targetUrl: `/invoices?tab=${inv.type === 'PERSONAL' ? 'personal' : 'company'}&status=${encodeURIComponent(inv.status)}`,
+        targetLabel: isPartial ? 'View Partial Invoice' : 'View Pending Invoice',
+        badgeText: isPartial ? 'Partial Due' : 'Receivable Due',
         severity: 'high',
         category: 'Client Receivables',
         timestamp: inv.date,

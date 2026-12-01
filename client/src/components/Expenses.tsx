@@ -20,6 +20,7 @@ import {
   TrendingDown,
   CalendarClock,
   ArrowRight,
+  Tag,
 } from 'lucide-react';
 import {
   BarChart,
@@ -40,6 +41,8 @@ import {
   saveStoredExpenses,
   getStoredExpenseTemplates,
   saveStoredExpenseTemplates,
+  getStoredExpenseCategories,
+  saveStoredExpenseCategories,
 } from '../data/expenses';
 
 export interface Expense {
@@ -152,8 +155,11 @@ const Expenses: React.FC = () => {
     isActive: true,
   });
 
-  // Filter states
-  const [categories, setCategories] = useState<string[]>(['Payroll', 'Office', 'IT', 'Operations', 'Meals', 'Travel', 'Marketing']);
+  // Filter & Category Management states
+  const [categories, setCategories] = useState<string[]>(() => getStoredExpenseCategories());
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [categoryError, setCategoryError] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [typeFilter, setTypeFilter] = useState<'All' | 'Recurring' | 'One-Time'>('All');
   const [dateFilter, setDateFilter] = useState<string>('Maximum');
@@ -169,7 +175,73 @@ const Expenses: React.FC = () => {
   const [expenseSearch, setExpenseSearch] = useState<string>('');
   const [recurringSearch, setRecurringSearch] = useState<string>('');
   const [recurringCategoryFilter, setRecurringCategoryFilter] = useState<string>('All');
-  const [recurringStatusFilter, setRecurringStatusFilter] = useState<'All' | 'Active' | 'Paused'>('All');
+  const [recurringStatusFilter, setRecurringStatusFilter] = useState<'All' | 'Active' | 'Inactive'>('All');
+
+  // Category Management Handlers
+  const handleAddCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) return;
+
+    if (categories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+      setCategoryError('This category already exists.');
+      return;
+    }
+
+    const updated = [...categories, trimmed];
+    setCategories(updated);
+    saveStoredExpenseCategories(updated);
+    setNewCategoryName('');
+    setCategoryError(null);
+
+    if (isAddingExpense) {
+      setNewExpense((prev) => ({ ...prev, category: trimmed }));
+    }
+    if (isAddingTemplate) {
+      setNewTemplate((prev) => ({ ...prev, category: trimmed }));
+    }
+  };
+
+  const handleRemoveCategory = (catToRemove: string) => {
+    if (categories.length <= 1) {
+      alert('You must maintain at least one expense category.');
+      return;
+    }
+
+    const expInUse = expenses.filter((e) => e.category === catToRemove).length;
+    const tplInUse = recurringTemplates.filter((t) => t.category === catToRemove).length;
+    const totalInUse = expInUse + tplInUse;
+    const fallback = categories.find((c) => c !== catToRemove) || 'Office';
+
+    if (totalInUse > 0) {
+      const confirmed = window.confirm(
+        `Category "${catToRemove}" is currently used by ${totalInUse} expense/template record(s). If deleted, those records will be moved to "${fallback}". Continue?`
+      );
+      if (!confirmed) return;
+
+      if (expInUse > 0) {
+        shouldPersistExpensesRef.current = true;
+        setExpenses((prev) =>
+          prev.map((e) => (e.category === catToRemove ? { ...e, category: fallback } : e))
+        );
+      }
+      if (tplInUse > 0) {
+        shouldPersistTemplatesRef.current = true;
+        setRecurringTemplates((prev) =>
+          prev.map((t) => (t.category === catToRemove ? { ...t, category: fallback } : t))
+        );
+      }
+    }
+
+    const updated = categories.filter((c) => c !== catToRemove);
+    setCategories(updated);
+    saveStoredExpenseCategories(updated);
+
+    if (categoryFilter === catToRemove) setCategoryFilter('All');
+    if (recurringCategoryFilter === catToRemove) setRecurringCategoryFilter('All');
+    if (newExpense.category === catToRemove) setNewExpense((prev) => ({ ...prev, category: fallback }));
+    if (newTemplate.category === catToRemove) setNewTemplate((prev) => ({ ...prev, category: fallback }));
+  };
 
   // Check how many active recurring items are pending for target month
   const pendingTemplatesForTargetMonth = useMemo(() => {
@@ -684,7 +756,7 @@ const Expenses: React.FC = () => {
           (exp) => exp.recurringTemplateId === t.id && exp.date.startsWith(targetPostingMonth)
         );
         const matchStatus = (isAlreadyPosted ? 'posted' : 'pending').includes(query);
-        const matchActive = (t.isActive ? 'active' : 'paused').includes(query);
+        const matchActive = (t.isActive ? 'active' : 'inactive').includes(query);
 
         if (!matchTitle && !matchNotes && !matchCat && !matchAmount && !matchSchedule && !matchStatus && !matchActive) {
           return false;
@@ -696,7 +768,7 @@ const Expenses: React.FC = () => {
       }
       // Status filter
       if (recurringStatusFilter === 'Active' && !t.isActive) return false;
-      if (recurringStatusFilter === 'Paused' && t.isActive) return false;
+      if (recurringStatusFilter === 'Inactive' && t.isActive) return false;
 
       return true;
     });
@@ -709,9 +781,11 @@ const Expenses: React.FC = () => {
       return;
     }
 
-    const cat = newTemplate.category || 'Office';
+    const cat = newTemplate.category || categories[0] || 'Office';
     if (!categories.includes(cat)) {
-      setCategories([...categories, cat]);
+      const nextCats = [...categories, cat];
+      setCategories(nextCats);
+      saveStoredExpenseCategories(nextCats);
     }
 
     if (editingTemplateId) {
@@ -756,9 +830,11 @@ const Expenses: React.FC = () => {
       return;
     }
 
-    const categoryToSave = newExpense.category || 'Office';
+    const categoryToSave = newExpense.category || categories[0] || 'Office';
     if (!categories.includes(categoryToSave)) {
-      setCategories([...categories, categoryToSave]);
+      const nextCats = [...categories, categoryToSave];
+      setCategories(nextCats);
+      saveStoredExpenseCategories(nextCats);
     }
 
     const expDate = newExpense.date || new Date().toISOString().split('T')[0];
@@ -853,6 +929,17 @@ const Expenses: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Manage Categories Button */}
+          <button
+            type="button"
+            onClick={() => setIsCategoryModalOpen(true)}
+            className="flex items-center gap-1.5 bg-white border border-gray-300 hover:border-indigo-400 hover:bg-gray-50 text-gray-700 px-3 py-2 rounded-lg text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+            title="Add or remove expense categories"
+          >
+            <Tag className="w-3.5 h-3.5 text-indigo-600" />
+            <span>Categories ({categories.length})</span>
+          </button>
+
           {pendingTemplatesForTargetMonth.length > 0 && activeTab === 'ledger' && (
             <button
               onClick={() => setActiveTab('templates')}
@@ -1547,7 +1634,7 @@ const Expenses: React.FC = () => {
                 >
                   <option value="All">All Status</option>
                   <option value="Active">Active Only</option>
-                  <option value="Paused">Paused Only</option>
+                  <option value="Inactive">Inactive Only</option>
                 </select>
               </div>
             </div>
@@ -1631,15 +1718,15 @@ const Expenses: React.FC = () => {
                               onClick={() => handleToggleTemplateActive(template.id)}
                               className={`relative inline-flex h-5 w-10 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-1 ${template.isActive ? 'bg-indigo-600' : 'bg-gray-300'
                                 }`}
-                              title={template.isActive ? 'Active (click to pause)' : 'Paused (click to activate)'}
+                              title={template.isActive ? 'Active (click to deactivate)' : 'Inactive (click to activate)'}
                             >
                               <span
                                 className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${template.isActive ? 'translate-x-5' : 'translate-x-0'
                                   }`}
                               />
                             </button>
-                            <span className={`text-[10px] font-semibold w-10 text-left ${template.isActive ? 'text-indigo-600' : 'text-gray-400'}`}>
-                              {template.isActive ? 'Active' : 'Paused'}
+                            <span className={`text-[10px] font-semibold w-12 text-left ${template.isActive ? 'text-indigo-600' : 'text-gray-400'}`}>
+                              {template.isActive ? 'Active' : 'Inactive'}
                             </span>
                           </div>
                         </td>
@@ -1748,20 +1835,31 @@ const Expenses: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Category</label>
-                  <input
-                    type="text"
-                    list="expense-categories"
-                    placeholder="Select or enter category"
-                    className="border border-gray-300 rounded-lg px-3 py-2 w-full text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    value={newExpense.category || ''}
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-gray-700">Category</label>
+                    <button
+                      type="button"
+                      onClick={() => setIsCategoryModalOpen(true)}
+                      className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-0.5"
+                    >
+                      <Plus className="w-2.5 h-2.5" />
+                      <span>Manage</span>
+                    </button>
+                  </div>
+                  <select
+                    className="border border-gray-300 rounded-lg px-3 py-2 w-full text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    value={newExpense.category || categories[0] || ''}
                     onChange={(e) => setNewExpense({ ...newExpense, category: e.target.value })}
-                  />
-                  <datalist id="expense-categories">
+                  >
+                    {newExpense.category && !categories.includes(newExpense.category) && (
+                      <option value={newExpense.category}>{newExpense.category}</option>
+                    )}
                     {categories.map((c) => (
-                      <option key={c} value={c} />
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
                     ))}
-                  </datalist>
+                  </select>
                 </div>
 
                 <div>
@@ -1866,20 +1964,31 @@ const Expenses: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Category</label>
-                  <input
-                    type="text"
-                    list="template-categories"
-                    placeholder="Payroll, IT, Office, etc."
-                    className="border border-gray-300 rounded-lg px-3 py-2 w-full text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    value={newTemplate.category || ''}
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-gray-700">Category</label>
+                    <button
+                      type="button"
+                      onClick={() => setIsCategoryModalOpen(true)}
+                      className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-0.5"
+                    >
+                      <Plus className="w-2.5 h-2.5" />
+                      <span>Manage</span>
+                    </button>
+                  </div>
+                  <select
+                    className="border border-gray-300 rounded-lg px-3 py-2 w-full text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    value={newTemplate.category || categories[0] || ''}
                     onChange={(e) => setNewTemplate({ ...newTemplate, category: e.target.value })}
-                  />
-                  <datalist id="template-categories">
+                  >
+                    {newTemplate.category && !categories.includes(newTemplate.category) && (
+                      <option value={newTemplate.category}>{newTemplate.category}</option>
+                    )}
                     {categories.map((c) => (
-                      <option key={c} value={c} />
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
                     ))}
-                  </datalist>
+                  </select>
                 </div>
 
                 <div>
@@ -1962,6 +2071,111 @@ const Expenses: React.FC = () => {
                 className="bg-indigo-600 text-white px-5 py-2 rounded-lg text-sm font-medium hover:bg-indigo-700 shadow-sm"
               >
                 {editingTemplateId ? 'Update Recurring Expense' : 'Save Recurring Expense'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================== MODAL: MANAGE EXPENSE CATEGORIES ===================== */}
+      {isCategoryModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-hidden animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-gray-200 flex flex-col max-h-[85vh] overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="flex-shrink-0 px-5 py-4 bg-gradient-to-r from-indigo-600 to-purple-700 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Tag className="w-5 h-5" />
+                <div>
+                  <h3 className="text-base font-heading font-bold">Manage Expense Categories</h3>
+                  <p className="text-[11px] text-indigo-100">Add or remove operational expense categories</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCategoryModalOpen(false);
+                  setCategoryError(null);
+                  setNewCategoryName('');
+                }}
+                className="text-white/80 hover:text-white p-1 rounded-lg transition-colors hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+              <form onSubmit={handleAddCategory} className="space-y-2">
+                <label className="block font-semibold text-gray-700">Add New Category</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="e.g. Legal & Audit, Logistics, Rent..."
+                    value={newCategoryName}
+                    onChange={(e) => {
+                      setNewCategoryName(e.target.value);
+                      setCategoryError(null);
+                    }}
+                    className="flex-1 bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 text-xs focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none font-medium"
+                  />
+                  <button
+                    type="submit"
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 rounded-lg font-bold flex items-center gap-1 shadow-2xs whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add</span>
+                  </button>
+                </div>
+                {categoryError && (
+                  <p className="text-[11px] text-rose-600 font-medium">{categoryError}</p>
+                )}
+              </form>
+
+              <div className="pt-2 border-t border-gray-200">
+                <label className="block font-semibold text-gray-700 mb-2">
+                  Existing Categories ({categories.length})
+                </label>
+                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                  {categories.map((cat) => {
+                    const usageCount =
+                      expenses.filter((e) => e.category === cat).length +
+                      recurringTemplates.filter((t) => t.category === cat).length;
+                    return (
+                      <div
+                        key={cat}
+                        className="flex items-center justify-between p-2.5 bg-gray-50 hover:bg-gray-100/80 rounded-lg border border-gray-200 transition-colors"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Tag className="w-3.5 h-3.5 text-indigo-500 flex-shrink-0" />
+                          <span className="font-semibold text-gray-800 truncate">{cat}</span>
+                          <span className="text-[10px] text-gray-400 bg-white border border-gray-200 px-1.5 py-0.2 rounded-full">
+                            {usageCount} in use
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCategory(cat)}
+                          className="text-gray-400 hover:text-rose-600 p-1 rounded transition-colors"
+                          title={`Delete "${cat}"`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-shrink-0 p-4 border-t border-gray-200 bg-gray-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCategoryModalOpen(false);
+                  setCategoryError(null);
+                  setNewCategoryName('');
+                }}
+                className="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-lg font-semibold"
+              >
+                Done
               </button>
             </div>
           </div>
