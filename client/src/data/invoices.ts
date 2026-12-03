@@ -42,6 +42,7 @@ export interface RecurringInvoiceTemplate {
   type: 'COMPANY' | 'PERSONAL';
   frequency: 'Monthly' | 'Quarterly' | 'Yearly';
   dayOfMonth: number; // 1-31
+  nextBillingDate?: string; // Optional YYYY-MM-DD next billing due date
   items: InvoiceLineItem[];
   subtotal: number;
   gst: number;

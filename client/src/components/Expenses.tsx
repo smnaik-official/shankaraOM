@@ -28,6 +28,10 @@ import {
   getYearMonthStr,
 } from '../utils/date';
 import {
+  getRecurringScheduleStatus,
+  computeNextBillingDateAfterGeneration,
+} from '../utils/recurring';
+import {
   getStoredExpenses,
   saveStoredExpenses,
   getStoredExpenseTemplates,
@@ -54,6 +58,7 @@ export interface RecurringTemplate {
   amount: number;
   dayOfMonth: number;
   frequency: 'Monthly' | 'Quarterly' | 'Yearly';
+  nextBillingDate?: string;
   isActive: boolean;
   notes?: string;
 }
@@ -252,14 +257,14 @@ const Expenses: React.FC = () => {
     if (newTemplate.category === catToRemove) setNewTemplate((prev) => ({ ...prev, category: fallback }));
   };
 
-  // Check how many active recurring items are pending for target month
+  // Check how many active recurring items are actually due & pending for target month
   const pendingTemplatesForTargetMonth = useMemo(() => {
     return recurringTemplates.filter((template) => {
       if (!template.isActive) return false;
-      const alreadyPosted = expenses.some(
-        (exp) => exp.recurringTemplateId === template.id && exp.date.startsWith(targetPostingMonth)
-      );
-      return !alreadyPosted;
+      const historyDates = expenses
+        .filter((exp) => exp.recurringTemplateId === template.id)
+        .map((exp) => exp.date);
+      return getRecurringScheduleStatus(template, historyDates, targetPostingMonth).isDue;
     });
   }, [recurringTemplates, expenses, targetPostingMonth]);
 
@@ -313,12 +318,13 @@ const Expenses: React.FC = () => {
     const isCurrentOrFutureMonth = !isAllMonths && selectedMonth >= thisMonthYm;
 
     const pendingRecurringForMonth = recurringTemplates
-      .filter(
-        (t) =>
-          t.isActive &&
-          t.frequency === 'Monthly' &&
-          !expenses.some((e) => e.recurringTemplateId === t.id && (e.date || '').startsWith(activeMonthToCheck))
-      )
+      .filter((t) => {
+        if (!t.isActive) return false;
+        const historyDates = expenses
+          .filter((e) => e.recurringTemplateId === t.id)
+          .map((e) => e.date);
+        return getRecurringScheduleStatus(t, historyDates, activeMonthToCheck).isDue;
+      })
       .reduce((sum, t) => sum + t.amount, 0);
 
     // Displayed recurring expenses:
@@ -474,30 +480,36 @@ const Expenses: React.FC = () => {
     };
   }, [selectedMonth, thisMonthYm, targetPostingMonth, expenses, categoryFilter, typeFilter, expenseSearch, pendingTemplatesForTargetMonth]);
 
-  // 1-Click Apply all recurring expenses for the selected month
+  // 1-Click Apply all recurring expenses due in the selected month
   const handleApplyRecurringForMonth = (monthStr: string) => {
     const itemsToPost = recurringTemplates.filter((t) => {
       if (!t.isActive) return false;
-      const alreadyPosted = expenses.some(
-        (exp) => exp.recurringTemplateId === t.id && exp.date.startsWith(monthStr)
-      );
-      return !alreadyPosted;
+      const historyDates = expenses
+        .filter((exp) => exp.recurringTemplateId === t.id)
+        .map((exp) => exp.date);
+      return getRecurringScheduleStatus(t, historyDates, monthStr).isDue;
     });
 
     if (itemsToPost.length === 0) {
-      setActionMessage(`All active recurring expenses for ${monthStr} have already been applied.`);
+      setActionMessage(`No recurring expenses are due for ${monthStr}.`);
       setTimeout(() => setActionMessage(null), 4000);
       return;
     }
 
+    const nextDatesMap = new Map<string, string>();
     const newExpenseEntries: Expense[] = itemsToPost.map((t) => {
       const day = String(Math.min(Math.max(t.dayOfMonth, 1), 28)).padStart(2, '0');
+      const dateStr = `${monthStr}-${day}`;
+      nextDatesMap.set(
+        t.id,
+        computeNextBillingDateAfterGeneration(dateStr, t.frequency, t.dayOfMonth)
+      );
       return {
         id: `rec-entry-${Math.random().toString(36).substr(2, 9)}`,
         description: t.title,
         category: t.category,
         amount: t.amount,
-        date: `${monthStr}-${day}`,
+        date: dateStr,
         isRecurring: true,
         recurringTemplateId: t.id,
       };
@@ -505,6 +517,15 @@ const Expenses: React.FC = () => {
 
     shouldPersistExpensesRef.current = true;
     setExpenses((prev) => [...newExpenseEntries, ...prev]);
+
+    shouldPersistTemplatesRef.current = true;
+    setRecurringTemplates((prev) =>
+      prev.map((t) => {
+        const nextDate = nextDatesMap.get(t.id);
+        return nextDate ? { ...t, nextBillingDate: nextDate } : t;
+      })
+    );
+
     setActionMessage(`Successfully posted ${newExpenseEntries.length} recurring expenses (${formatCurrency(
       newExpenseEntries.reduce((s, c) => s + c.amount, 0)
     )}) for ${monthStr}!`);
@@ -521,17 +542,35 @@ const Expenses: React.FC = () => {
       return;
     }
     const day = String(Math.min(Math.max(template.dayOfMonth, 1), 28)).padStart(2, '0');
+    const dateStr = `${targetPostingMonth}-${day}`;
     const newEntry: Expense = {
       id: `rec-entry-${Math.random().toString(36).substr(2, 9)}`,
       description: template.title,
       category: template.category,
       amount: template.amount,
-      date: `${targetPostingMonth}-${day}`,
+      date: dateStr,
       isRecurring: true,
       recurringTemplateId: template.id,
     };
     shouldPersistExpensesRef.current = true;
     setExpenses((prev) => [newEntry, ...prev]);
+
+    shouldPersistTemplatesRef.current = true;
+    setRecurringTemplates((prev) =>
+      prev.map((t) =>
+        t.id === template.id
+          ? {
+              ...t,
+              nextBillingDate: computeNextBillingDateAfterGeneration(
+                dateStr,
+                t.frequency,
+                t.dayOfMonth
+              ),
+            }
+          : t
+      )
+    );
+
     setActionMessage(`Posted "${template.title}" for ${targetPostingMonth}!`);
     setTimeout(() => setActionMessage(null), 4000);
   };
@@ -622,6 +661,7 @@ const Expenses: React.FC = () => {
         amount: Number(newTemplate.amount),
         dayOfMonth: Number(newTemplate.dayOfMonth || 1),
         frequency: (newTemplate.frequency as any) || 'Monthly',
+        nextBillingDate: newTemplate.nextBillingDate || undefined,
         isActive: newTemplate.isActive !== false,
         notes: newTemplate.notes || '',
       };
@@ -1344,9 +1384,11 @@ const Expenses: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {filteredRecurringTemplates.map((template) => {
-                    const isAlreadyPosted = expenses.some(
-                      (exp) => exp.recurringTemplateId === template.id && exp.date.startsWith(targetPostingMonth)
-                    );
+                    const historyDates = expenses
+                      .filter((exp) => exp.recurringTemplateId === template.id)
+                      .map((exp) => exp.date);
+                    const schedule = getRecurringScheduleStatus(template, historyDates, targetPostingMonth);
+                    const isAlreadyPosted = schedule.isDoneInTargetMonth;
 
                     return (
                       <tr key={template.id} className="hover:bg-gray-50 transition-colors">
@@ -1371,6 +1413,11 @@ const Expenses: React.FC = () => {
                             <Calendar className="w-3.5 h-3.5 text-gray-400" />
                             <span>Day {template.dayOfMonth} ({template.frequency})</span>
                           </div>
+                          {schedule.nextDueDate && (
+                            <div className="text-[10px] text-gray-400 mt-0.5 pl-5">
+                              Next due: {formatDateDMY(schedule.nextDueDate)}
+                            </div>
+                          )}
                         </td>
 
                         {/* Amount */}
@@ -1384,9 +1431,13 @@ const Expenses: React.FC = () => {
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
                               <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Posted
                             </span>
-                          ) : (
+                          ) : schedule.isDue ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
                               <Clock className="w-3 h-3 text-amber-500" /> Pending
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-0.5 rounded-full">
+                              <Clock className="w-3 h-3 text-slate-400" /> Next: {formatDateDMY(schedule.nextDueDate)}
                             </span>
                           )}
                         </td>
@@ -1712,6 +1763,18 @@ const Expenses: React.FC = () => {
                     <option value="Yearly">Yearly</option>
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Next Due Date <span className="text-[10px] font-normal text-gray-400">(Optional — for Quarterly/Yearly cycles)</span>
+                </label>
+                <input
+                  type="date"
+                  className="border border-gray-300 rounded-lg px-3 py-2 w-full text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  value={newTemplate.nextBillingDate || ''}
+                  onChange={(e) => setNewTemplate({ ...newTemplate, nextBillingDate: e.target.value || undefined })}
+                />
               </div>
 
               <div>

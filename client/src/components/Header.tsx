@@ -247,7 +247,8 @@ const Header: React.FC = () => {
                       Alerts & Reminders
                     </h3>
                     <p className="text-[11px] text-gray-500 mt-0.5">
-                      {unreadCount} actionable task{unreadCount !== 1 ? 's' : ''} require attention
+                      {notifications.length} active alert{notifications.length !== 1 ? 's' : ''}
+                      {unreadCount > 0 ? ` · ${unreadCount} unread` : ''}
                     </p>
                   </div>
                 </div>
@@ -379,7 +380,7 @@ const Header: React.FC = () => {
                             {notif.badgeText}
                           </span>
                           <span className="text-[11px] text-gray-400 font-semibold">
-                            {formatDateDMY(notif.dueDate)}
+                            {notif.dueDate ? formatDateDMY(notif.dueDate) : ''}
                           </span>
                         </div>
 

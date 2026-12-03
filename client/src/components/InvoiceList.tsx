@@ -30,6 +30,11 @@ import { getStoredClients } from './ClientList';
 import { formatDateDMY } from '../utils/date';
 import { isKarnatakaLocation, calculateTaxes } from '../utils/gst';
 import {
+  getRecurringScheduleStatus,
+  computeNextBillingDateAfterGeneration,
+  type RecurringScheduleStatus,
+} from '../utils/recurring';
+import {
   Invoice,
   RecurringInvoiceTemplate,
   CreditNote,
@@ -225,16 +230,27 @@ const InvoiceList: React.FC = () => {
   }, [targetMonth]);
 
 
-  // Check which recurring templates are generated for targetMonth
+  // Check which recurring templates are generated for targetMonth & evaluate cycle schedule
   const recurringStatusMap = useMemo(() => {
     const map = new Map<string, Invoice>();
     invoices.forEach((inv) => {
-      if (inv.recurringTemplateId && inv.date.startsWith(targetMonth)) {
+      if (inv.recurringTemplateId && inv.status !== 'Cancelled' && inv.date.startsWith(targetMonth)) {
         map.set(inv.recurringTemplateId, inv);
       }
     });
     return map;
   }, [invoices, targetMonth]);
+
+  const recurringScheduleMap = useMemo(() => {
+    const map = new Map<string, RecurringScheduleStatus>();
+    recurringTemplates.forEach((template) => {
+      const historyDates = invoices
+        .filter((inv) => inv.recurringTemplateId === template.id && inv.status !== 'Cancelled')
+        .map((inv) => inv.date);
+      map.set(template.id, getRecurringScheduleStatus(template, historyDates, targetMonth));
+    });
+    return map;
+  }, [recurringTemplates, invoices, targetMonth]);
 
   // Metrics for recurring retainers
   const recurringMetrics = useMemo(() => {
@@ -246,9 +262,10 @@ const InvoiceList: React.FC = () => {
     let pendingAmount = 0;
 
     active.forEach((t) => {
+      const schedule = recurringScheduleMap.get(t.id);
       if (recurringStatusMap.has(t.id)) {
         generatedCount++;
-      } else {
+      } else if (schedule?.isDue) {
         pendingCount++;
         pendingAmount += t.total;
       }
@@ -261,7 +278,7 @@ const InvoiceList: React.FC = () => {
       pendingCount,
       pendingAmount,
     };
-  }, [recurringTemplates, recurringStatusMap]);
+  }, [recurringTemplates, recurringStatusMap, recurringScheduleMap]);
 
   // Generate single invoice from recurring template for targetMonth
   const handleGenerateSingle = (template: RecurringInvoiceTemplate) => {
@@ -305,16 +322,27 @@ const InvoiceList: React.FC = () => {
     const updated = [newInvoice, ...invoices];
     setInvoices(updated);
     saveStoredInvoices(updated);
+
+    // Advance nextBillingDate on template so Quarterly/Yearly schedules move to next cycle cleanly
+    const nextDate = computeNextBillingDateAfterGeneration(dateStr, template.frequency, template.dayOfMonth);
+    const updatedTemplates = recurringTemplates.map((t) =>
+      t.id === template.id ? { ...t, nextBillingDate: nextDate } : t
+    );
+    setRecurringTemplates(updatedTemplates);
+    saveStoredRecurringTemplates(updatedTemplates);
+
     showToast(`Invoice ${newId} generated for ${template.clientName}`);
   };
 
-  // 1-Click Generate All Pending for Target Month
+  // 1-Click Generate All Pending for Target Month (only templates actually due in targetMonth)
   const handleGenerateAllPending = () => {
     const active = recurringTemplates.filter((t) => t.isActive);
-    const pendingTemplates = active.filter((t) => !recurringStatusMap.has(t.id));
+    const pendingTemplates = active.filter(
+      (t) => !recurringStatusMap.has(t.id) && recurringScheduleMap.get(t.id)?.isDue
+    );
 
     if (pendingTemplates.length === 0) {
-      showToast(`All recurring invoices for ${targetMonthLabel} are already generated!`);
+      showToast(`No recurring invoices are due for ${targetMonthLabel}!`);
       return;
     }
 
@@ -322,6 +350,7 @@ const InvoiceList: React.FC = () => {
 
     let currentInvoiceList = [...invoices];
     const generatedIds: string[] = [];
+    const generatedNextDates = new Map<string, string>();
 
     pendingTemplates.forEach((t) => {
       const day = Math.min(t.dayOfMonth || 1, 28);
@@ -356,10 +385,22 @@ const InvoiceList: React.FC = () => {
 
       currentInvoiceList = [inv, ...currentInvoiceList];
       generatedIds.push(newId);
+      generatedNextDates.set(
+        t.id,
+        computeNextBillingDateAfterGeneration(dateStr, t.frequency, t.dayOfMonth)
+      );
     });
 
     setInvoices(currentInvoiceList);
     saveStoredInvoices(currentInvoiceList);
+
+    const updatedTemplates = recurringTemplates.map((t) => {
+      const nextDate = generatedNextDates.get(t.id);
+      return nextDate ? { ...t, nextBillingDate: nextDate } : t;
+    });
+    setRecurringTemplates(updatedTemplates);
+    saveStoredRecurringTemplates(updatedTemplates);
+
     showToast(`Generated ${pendingTemplates.length} recurring invoices for ${targetMonthLabel}!`);
   };
 
@@ -654,6 +695,7 @@ const InvoiceList: React.FC = () => {
               type: nextTemplateType,
               frequency: templateForm.frequency || 'Monthly',
               dayOfMonth: Number(templateForm.dayOfMonth) || 1,
+              nextBillingDate: templateForm.nextBillingDate || undefined,
               items: normalizedItems,
               subtotal,
               gst,
@@ -678,6 +720,7 @@ const InvoiceList: React.FC = () => {
         type: nextTemplateType,
         frequency: templateForm.frequency || 'Monthly',
         dayOfMonth: Number(templateForm.dayOfMonth) || 1,
+        nextBillingDate: templateForm.nextBillingDate || undefined,
         items: normalizedItems,
         subtotal,
         gst,
@@ -1622,6 +1665,8 @@ const InvoiceList: React.FC = () => {
                   {recurringTemplates.map((template) => {
                     const generatedInvoice = recurringStatusMap.get(template.id);
                     const isGenerated = !!generatedInvoice;
+                    const schedule = recurringScheduleMap.get(template.id);
+                    const isDueNow = schedule ? schedule.isDue : true;
 
                     return (
                       <tr key={template.id} className="hover:bg-indigo-50/20 transition-colors">
@@ -1644,6 +1689,11 @@ const InvoiceList: React.FC = () => {
                             <Calendar className="w-3.5 h-3.5 text-gray-400" />
                             <span>Day {template.dayOfMonth} ({template.frequency})</span>
                           </div>
+                          {schedule?.nextDueDate && (
+                            <div className="text-[11px] text-gray-400 mt-0.5 pl-5">
+                              Next due: {formatDateDMY(schedule.nextDueDate)}
+                            </div>
+                          )}
                         </td>
 
                         {/* 3. Invoice Type */}
@@ -1689,7 +1739,7 @@ const InvoiceList: React.FC = () => {
                                 }
                               </PDFDownloadLink>
                             </div>
-                          ) : (
+                          ) : isDueNow ? (
                             <button
                               onClick={() => handleGenerateSingle(template)}
                               disabled={!template.isActive}
@@ -1702,6 +1752,26 @@ const InvoiceList: React.FC = () => {
                               <Zap className="w-3 h-3 text-amber-300" />
                               <span>Generate Invoice</span>
                             </button>
+                          ) : (
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-full font-medium bg-slate-100 text-slate-600 border border-slate-200"
+                                title={`Not due in ${targetMonthLabel} (${template.frequency})`}
+                              >
+                                <Clock className="w-3 h-3 text-slate-400" />
+                                <span>Next: {schedule ? formatDateDMY(schedule.nextDueDate) : targetMonthLabel}</span>
+                              </span>
+                              {template.isActive && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleGenerateSingle(template)}
+                                  className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer"
+                                  title="Generate early for this month anyway"
+                                >
+                                  Generate
+                                </button>
+                              )}
+                            </div>
                           )}
                         </td>
 
@@ -2749,8 +2819,8 @@ const InvoiceList: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Invoice Type, Frequency, Day of Month */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-gray-200/80">
+                {/* Invoice Type, Frequency, Day of Month, Next Billing Date */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2 border-t border-gray-200/80">
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-1.5">Invoice Type</label>
                     <select
@@ -2792,6 +2862,21 @@ const InvoiceList: React.FC = () => {
                       value={templateForm.dayOfMonth || 1}
                       onChange={(e) => setTemplateForm({ ...templateForm, dayOfMonth: parseInt(e.target.value) || 1 })}
                       className="w-full bg-white border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                      Next Billing Date <span className="text-[10px] font-normal text-gray-400">(Optional)</span>
+                    </label>
+                    <input
+                      type="date"
+                      value={templateForm.nextBillingDate || ''}
+                      onChange={(e) =>
+                        setTemplateForm({ ...templateForm, nextBillingDate: e.target.value || undefined })
+                      }
+                      className="w-full bg-white border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs font-medium"
+                      title="Set the next due date for Quarterly/Yearly schedules (auto-updates when invoices are generated)"
                     />
                   </div>
                 </div>

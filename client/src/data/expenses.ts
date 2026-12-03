@@ -24,6 +24,7 @@ export interface RecurringTemplate {
   amount: number;
   dayOfMonth: number;
   frequency: 'Monthly' | 'Quarterly' | 'Yearly';
+  nextBillingDate?: string; // Optional YYYY-MM-DD next due date
   isActive: boolean;
   notes?: string;
 }

@@ -4,6 +4,7 @@ import { getStoredProposals } from './proposals';
 import { getStoredSubscriptions, CURRENCY_SYMBOLS, getDaysUntilRenewal } from './subscriptions';
 import { getStoredCompliances } from './compliance';
 import { formatDateDMY, getYearMonthStr } from '../utils/date';
+import { getRecurringScheduleStatus } from '../utils/recurring';
 
 export type NotificationType =
   | 'INVOICE_DUE'
@@ -87,26 +88,30 @@ export const getActiveNotifications = (targetMonth: string = getYearMonthStr()):
   recurringInvoices
     .filter((template) => template.isActive)
     .forEach((template) => {
-      const alreadyGenerated = invoices.some(
-        (inv) => inv.recurringTemplateId === template.id && inv.date.startsWith(targetMonth)
-      );
+      const templateInvoiceDates = invoices
+        .filter((inv) => inv.recurringTemplateId === template.id && inv.status !== 'Cancelled')
+        .map((inv) => inv.date);
 
-      if (!alreadyGenerated) {
-        const notifId = `notif-inv-${template.id}-${targetMonth}`;
+      const schedule = getRecurringScheduleStatus(template, templateInvoiceDates, targetMonth);
+
+      if (schedule.isDue) {
+        const dueYm = schedule.dueDate.slice(0, 7);
+        const notifId = `notif-inv-${template.id}-${dueYm}`;
         const templateTotal = Number(template.total) || 0;
+        const formattedDue = formatDateDMY(schedule.dueDate);
         notifications.push({
           id: notifId,
           type: 'INVOICE_DUE',
           title: `Retainer Invoice Due: ${template.clientName}`,
-          message: `${template.title} (₹${templateTotal.toLocaleString()}) is scheduled for Day ${template.dayOfMonth} and is due to be raised.`,
+          message: `${template.title} (₹${templateTotal.toLocaleString()}) — ${template.frequency} cycle scheduled for ${formattedDue} is due to be raised.`,
           amount: templateTotal,
-          dueDate: `Day ${template.dayOfMonth} (${targetMonth})`,
+          dueDate: schedule.dueDate,
           targetUrl: '/invoices?tab=recurring',
           targetLabel: 'Raise Retainer Invoice',
-          badgeText: 'Invoice Due',
+          badgeText: schedule.isOverdue ? 'Overdue Billing' : 'Invoice Due',
           severity: 'high',
           category: 'Client Invoicing',
-          timestamp: `${targetMonth}-${String(template.dayOfMonth).padStart(2, '0')}`,
+          timestamp: schedule.dueDate,
           isRead: readIds.has(notifId),
         });
       }
@@ -136,7 +141,7 @@ export const getActiveNotifications = (targetMonth: string = getYearMonthStr()):
             isOverdue ? `is overdue by ${Math.abs(days)} days!` : `renews on ${formatDateDMY(sub.renewalDate)}.`
           }`,
           amount: subAmount,
-          dueDate: formatDateDMY(sub.renewalDate),
+          dueDate: sub.renewalDate,
           targetUrl: '/subscriptions',
           targetLabel: 'Manage Renewal',
           badgeText: isOverdue ? 'Renewal Overdue' : 'Renewal Due',
@@ -158,13 +163,14 @@ export const getActiveNotifications = (targetMonth: string = getYearMonthStr()):
       const notifId = `notif-pay-inv-${inv.type}-${inv.id}`;
       const balance = getInvoiceBalance(inv);
       const isPartial = inv.status === 'Partially Paid';
+      const billedFmt = formatDateDMY(inv.date);
       notifications.push({
         id: notifId,
         type: 'PAYMENT_DUE',
         title: `${isPartial ? 'Balance Pending' : 'Payment Pending'}: Invoice #${inv.id}`,
         message: isPartial
-          ? `₹${balance.toLocaleString()} remaining (of ₹${inv.amount.toLocaleString()}) from ${inv.client} (Billed: ${inv.date}).`
-          : `₹${balance.toLocaleString()} from ${inv.client} is pending payment (Billed: ${inv.date}).`,
+          ? `₹${balance.toLocaleString()} remaining (of ₹${inv.amount.toLocaleString()}) from ${inv.client} (Billed: ${billedFmt}).`
+          : `₹${balance.toLocaleString()} from ${inv.client} is pending payment (Billed: ${billedFmt}).`,
         amount: balance,
         dueDate: inv.date,
         targetUrl: `/invoices?tab=${inv.type === 'PERSONAL' ? 'personal' : 'company'}&status=${encodeURIComponent(inv.status)}`,
@@ -187,25 +193,29 @@ export const getActiveNotifications = (targetMonth: string = getYearMonthStr()):
         template.category === 'Operations';
 
       if (isEssentialCommitment) {
-        const alreadyDisbursed = expenses.some(
-          (e) => e.isRecurring && e.recurringTemplateId === template.id && e.date.startsWith(targetMonth)
-        );
+        const templateExpenseDates = expenses
+          .filter((e) => e.isRecurring && e.recurringTemplateId === template.id)
+          .map((e) => e.date);
 
-        if (!alreadyDisbursed) {
-          const notifId = `notif-pay-exp-${template.id}-${targetMonth}`;
+        const schedule = getRecurringScheduleStatus(template, templateExpenseDates, targetMonth);
+
+        if (schedule.isDue) {
+          const dueYm = schedule.dueDate.slice(0, 7);
+          const notifId = `notif-pay-exp-${template.id}-${dueYm}`;
+          const formattedDue = formatDateDMY(schedule.dueDate);
           notifications.push({
             id: notifId,
             type: 'PAYMENT_DUE',
             title: `Payment Due: ${template.title}`,
-            message: `${template.notes || template.title} (₹${template.amount.toLocaleString()}) is scheduled on Day ${template.dayOfMonth} and due for payment.`,
+            message: `${template.notes || template.title} (₹${template.amount.toLocaleString()}) — ${template.frequency} commitment scheduled for ${formattedDue}.`,
             amount: template.amount,
-            dueDate: `Day ${template.dayOfMonth} (${targetMonth})`,
+            dueDate: schedule.dueDate,
             targetUrl: '/expenses?tab=templates',
             targetLabel: 'Disburse Payment',
             badgeText: 'Outflow Due',
             severity: 'high',
             category: 'Operating Outflows',
-            timestamp: `${targetMonth}-${String(template.dayOfMonth).padStart(2, '0')}`,
+            timestamp: schedule.dueDate,
             isRead: readIds.has(notifId),
           });
         }
@@ -246,7 +256,7 @@ export const getActiveNotifications = (targetMonth: string = getYearMonthStr()):
         id: notifId,
         type: 'PROPOSAL_FOLLOWUP',
         title: `Quote Follow-up: ${prop.clientName}`,
-        message: `${propTitle} (₹${propVal.toLocaleString()}) expected to close by ${propCloseDate}.`,
+        message: `${propTitle} (₹${propVal.toLocaleString()}) expected to close by ${formatDateDMY(propCloseDate)}.`,
         amount: propVal,
         dueDate: propCloseDate,
         targetUrl: '/proposals',
