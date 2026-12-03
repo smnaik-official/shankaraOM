@@ -131,7 +131,9 @@ export const COLLECTION_KEYS: Record<string, string> = {
   clients: 'invoice_admin_clients',
   expenses: 'shankara_expenses_data',
   recurring_expense_templates: 'shankara_recurring_expense_templates',
+  expense_categories: 'shankara_expense_categories',
   subscriptions: 'shankara_subscriptions_data',
+  subscription_categories: 'shankara_subscription_categories',
   compliances: 'shankara_compliance_calendar_records',
   billing_profiles: 'invoice_admin_billing_profiles',
   employees: 'shankara_employees_data',
@@ -147,7 +149,9 @@ export const COLLECTION_EVENTS: Record<string, string> = {
   clients: 'clients_updated',
   expenses: 'expenses_updated',
   recurring_expense_templates: 'expense_templates_updated',
+  expense_categories: 'expense_categories_updated',
   subscriptions: 'subscriptions_updated',
+  subscription_categories: 'subscription_categories_updated',
   compliances: 'compliance_updated',
   billing_profiles: 'billing_profiles_updated',
   employees: 'employees_updated',
@@ -178,6 +182,44 @@ export async function initializeCloudSync(): Promise<void> {
           localStorage.setItem(key, JSON.stringify(profileObj));
           const evt = COLLECTION_EVENTS[collection];
           if (evt) window.dispatchEvent(new Event(evt));
+        }
+        continue;
+      }
+
+      if (collection === 'expense_categories' || collection === 'subscription_categories') {
+        if (Array.isArray(remoteItems) && remoteItems.length > 0) {
+          const names = Array.from(
+            new Set(
+              remoteItems
+                .map((item: any) => (typeof item === 'string' ? item.trim() : String(item?.name || '').trim()))
+                .filter(Boolean)
+            )
+          );
+          if (names.length > 0) {
+            localStorage.setItem(key, JSON.stringify(names));
+            const evt = COLLECTION_EVENTS[collection];
+            if (evt) window.dispatchEvent(new Event(evt));
+          }
+        } else {
+          // One-time migration if categories were customized locally before cloud sync existed
+          try {
+            const localRaw = localStorage.getItem(key);
+            if (localRaw) {
+              const parsed = JSON.parse(localRaw);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                const prefix = collection === 'expense_categories' ? 'exp-cat' : 'sub-cat';
+                const docs = parsed
+                  .map((item: any) => (typeof item === 'string' ? item.trim() : String(item?.name || '').trim()))
+                  .filter(Boolean)
+                  .map((name: string, idx: number) => ({ id: `${prefix}-${idx + 1}`, name }));
+                if (docs.length > 0) {
+                  apiBatchSave(collection, docs).catch(console.warn);
+                }
+              }
+            }
+          } catch {
+            // Ignore malformed localStorage cache
+          }
         }
         continue;
       }

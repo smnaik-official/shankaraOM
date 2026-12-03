@@ -23,26 +23,9 @@ import {
   Tag,
 } from 'lucide-react';
 import {
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip as RechartsTooltip,
-  ResponsiveContainer,
-  Legend,
-} from 'recharts';
-import {
   formatDateDMY,
   formatMonthYear,
   getYearMonthStr,
-  getFinancialYearStart,
-  getFinancialYearDateRange,
-  getFinancialQuarterInfo,
-  getPreviousFinancialQuarterInfo,
 } from '../utils/date';
 import {
   getStoredExpenses,
@@ -51,8 +34,7 @@ import {
   saveStoredExpenseTemplates,
   getStoredExpenseCategories,
   saveStoredExpenseCategories,
-  getOverviewRanges,
-  type OverviewTimeRange,
+  STORAGE_KEY_EXPENSE_CATEGORIES,
 } from '../data/expenses';
 
 export interface Expense {
@@ -75,9 +57,6 @@ export interface RecurringTemplate {
   isActive: boolean;
   notes?: string;
 }
-
-export type { OverviewTimeRange };
-export const OVERVIEW_RANGES = getOverviewRanges();
 
 const formatCurrency = (val: number) => {
   return new Intl.NumberFormat('en-IN', {
@@ -108,23 +87,51 @@ const Expenses: React.FC = () => {
 
   // Listen for cloud sync & cross-tab updates
   useEffect(() => {
+    const syncCategoriesFromExpensesIfUnset = () => {
+      try {
+        if (!localStorage.getItem(STORAGE_KEY_EXPENSE_CATEGORIES)) {
+          const fromData = Array.from(
+            new Set([
+              ...getStoredExpenseCategories(),
+              ...getStoredExpenses().map((e) => e.category).filter(Boolean),
+              ...getStoredExpenseTemplates().map((t) => t.category).filter(Boolean),
+            ])
+          );
+          if (fromData.length > 0) {
+            setCategories(fromData);
+          }
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+    };
     const handleExpenseSync = () => {
       shouldPersistExpensesRef.current = false;
       setExpenses(getStoredExpenses());
+      syncCategoriesFromExpensesIfUnset();
     };
     const handleTemplateSync = () => {
       shouldPersistTemplatesRef.current = false;
       setRecurringTemplates(getStoredExpenseTemplates());
+      syncCategoriesFromExpensesIfUnset();
+    };
+    const handleCategorySync = () => {
+      setCategories(getStoredExpenseCategories());
+    };
+    const handleStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.key === 'shankara_expenses_data') handleExpenseSync();
+      if (!ev.key || ev.key === 'shankara_recurring_expense_templates') handleTemplateSync();
+      if (!ev.key || ev.key === STORAGE_KEY_EXPENSE_CATEGORIES) handleCategorySync();
     };
     window.addEventListener('expenses_updated', handleExpenseSync);
     window.addEventListener('expense_templates_updated', handleTemplateSync);
-    window.addEventListener('storage', handleExpenseSync);
-    window.addEventListener('storage', handleTemplateSync);
+    window.addEventListener('expense_categories_updated', handleCategorySync);
+    window.addEventListener('storage', handleStorage);
     return () => {
       window.removeEventListener('expenses_updated', handleExpenseSync);
       window.removeEventListener('expense_templates_updated', handleTemplateSync);
-      window.removeEventListener('storage', handleExpenseSync);
-      window.removeEventListener('storage', handleTemplateSync);
+      window.removeEventListener('expense_categories_updated', handleCategorySync);
+      window.removeEventListener('storage', handleStorage);
     };
   }, []);
 
@@ -165,13 +172,12 @@ const Expenses: React.FC = () => {
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [typeFilter, setTypeFilter] = useState<'All' | 'Recurring' | 'One-Time'>('All');
-  const [dateFilter, setDateFilter] = useState<string>('Maximum');
-  const [customStart, setCustomStart] = useState<string>('');
-  const [customEnd, setCustomEnd] = useState<string>('');
 
-  // Target month for posting (defaults to current month YYYY-MM e.g. 2026-11)
-  const currentMonthStr = '2026-11';
-  const [targetPostingMonth, setTargetPostingMonth] = useState<string>(currentMonthStr);
+  // Unified Month Filter ('ALL' or 'YYYY-MM'), mirrored after Invoices tab
+  const nowDate = new Date();
+  const thisMonthYm = getYearMonthStr(new Date(nowDate.getFullYear(), nowDate.getMonth(), 1));
+  const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
+  const [targetPostingMonth, setTargetPostingMonth] = useState<string>(thisMonthYm);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   // Search and filter states
@@ -263,45 +269,37 @@ const Expenses: React.FC = () => {
       .reduce((sum, curr) => sum + curr.amount, 0);
   }, [recurringTemplates]);
 
-  // Overview Time Range filter state (This Month, Last Month, Last Quarter, This FY, Last FY)
-  const [overviewTimeRange, setOverviewTimeRange] = useState<OverviewTimeRange>('THIS_MONTH');
-
-  const nowDate = new Date();
-  const thisMonthYm = getYearMonthStr(new Date(nowDate.getFullYear(), nowDate.getMonth(), 1));
-  const lastMonthYm = getYearMonthStr(new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1));
-  const twoMonthsAgoYm = getYearMonthStr(new Date(nowDate.getFullYear(), nowDate.getMonth() - 2, 1));
-  const currentQuarter = getFinancialQuarterInfo(nowDate);
-  const previousQuarter = getPreviousFinancialQuarterInfo(nowDate);
-  const currentFyStart = getFinancialYearStart(nowDate);
-  const currentFy = getFinancialYearDateRange(currentFyStart);
-  const lastFy = getFinancialYearDateRange(currentFyStart - 1);
-  const dynamicOverviewRanges = useMemo(() => getOverviewRanges(nowDate), [thisMonthYm]);
-
-  // Filter expenses matching the selected Overview Time Range (April-March Indian FY)
-  const isExpenseInOverviewRange = (expDate: string, range: OverviewTimeRange) => {
-    switch (range) {
-      case 'THIS_MONTH':
-        return expDate.startsWith(thisMonthYm);
-      case 'LAST_MONTH':
-        return expDate.startsWith(lastMonthYm);
-      case 'LAST_QUARTER': {
-        const monthPrefix = expDate.slice(0, 7);
-        return previousQuarter.monthPrefixes.includes(monthPrefix);
+  // Derive unique months from all expenses + current month (descending order)
+  const availableMonths = useMemo(() => {
+    const monthSet = new Set<string>();
+    expenses.forEach((e) => {
+      if (e.date && e.date.length >= 7) {
+        monthSet.add(e.date.substring(0, 7));
       }
-      case 'THIS_YEAR':
-        return expDate >= currentFy.startStr && expDate <= currentFy.endStr;
-      case 'LAST_YEAR':
-        return expDate >= lastFy.startStr && expDate <= lastFy.endStr;
-      default:
-        return false;
-    }
-  };
+    });
+    monthSet.add(thisMonthYm);
+    const sorted = Array.from(monthSet).sort().reverse();
+    return sorted.map((val) => {
+      const [y, m] = val.split('-').map(Number);
+      const date = new Date(y, m - 1, 1);
+      const label = date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+      return { value: val, label };
+    });
+  }, [expenses, thisMonthYm]);
 
-  // Calculated metrics for the 4 Overview Cards based on selected Time Range
+  const selectedMonthLabel = useMemo(() => {
+    if (selectedMonth === 'ALL') return 'All Months (All Time)';
+    const match = availableMonths.find((m) => m.value === selectedMonth);
+    return match ? match.label : selectedMonth;
+  }, [selectedMonth, availableMonths]);
+
+  // Calculated metrics for the 4 Overview Cards based on selectedMonth
   const overviewMetrics = useMemo(() => {
-    const currentRangeObj =
-      dynamicOverviewRanges.find((r) => r.id === overviewTimeRange) || dynamicOverviewRanges[0];
-    const rangeExpenses = expenses.filter((e) => isExpenseInOverviewRange(e.date, overviewTimeRange));
+    const isAllMonths = selectedMonth === 'ALL';
+    const periodLabel = isAllMonths ? 'All Months (All Time)' : formatMonthYear(selectedMonth);
+    const rangeExpenses = isAllMonths
+      ? expenses
+      : expenses.filter((e) => (e.date || '').startsWith(selectedMonth));
 
     const totalExpense = rangeExpenses.reduce((sum, e) => sum + e.amount, 0);
     const recurringExpenseLogged = rangeExpenses
@@ -311,21 +309,31 @@ const Expenses: React.FC = () => {
       .filter((e) => !e.isRecurring)
       .reduce((sum, e) => sum + e.amount, 0);
 
+    const activeMonthToCheck = isAllMonths ? thisMonthYm : selectedMonth;
+    const isCurrentOrFutureMonth = !isAllMonths && selectedMonth >= thisMonthYm;
+
     const pendingRecurringForMonth = recurringTemplates
-      .filter((t) => t.isActive && !expenses.some((e) => e.recurringTemplateId === t.id && e.date.startsWith(thisMonthYm)))
+      .filter(
+        (t) =>
+          t.isActive &&
+          t.frequency === 'Monthly' &&
+          !expenses.some((e) => e.recurringTemplateId === t.id && (e.date || '').startsWith(activeMonthToCheck))
+      )
       .reduce((sum, t) => sum + t.amount, 0);
 
-    // Displayed recurring expenses
-    // In THIS_MONTH: if recurring hasn't been posted yet into ledger, show commitment base
-    const displayRecurringExpense =
-      overviewTimeRange === 'THIS_MONTH' && recurringExpenseLogged === 0
-        ? totalMonthlyCommitment
-        : recurringExpenseLogged;
+    // Displayed recurring expenses:
+    // If viewing current/future month and recurring templates haven't been posted yet, preview monthly commitments
+    const showingUnpostedCommitments =
+      isCurrentOrFutureMonth && recurringExpenseLogged === 0 && pendingRecurringForMonth > 0;
+
+    const displayRecurringExpense = showingUnpostedCommitments
+      ? pendingRecurringForMonth
+      : recurringExpenseLogged;
 
     const recurringPercentage =
       totalExpense > 0
         ? Math.round((recurringExpenseLogged / totalExpense) * 100)
-        : overviewTimeRange === 'THIS_MONTH' && totalMonthlyCommitment > 0
+        : showingUnpostedCommitments
           ? 100
           : 0;
 
@@ -334,155 +342,63 @@ const Expenses: React.FC = () => {
         ? Math.round((oneTimeExpenseLogged / totalExpense) * 100)
         : 0;
 
-    // Category breakdown
-    const categoryTotals: Record<string, number> = {};
-    rangeExpenses.forEach((e) => {
-      categoryTotals[e.category] = (categoryTotals[e.category] || 0) + e.amount;
-    });
-
-    // If viewing This Month and recurring items are still pending, combine pending commitments for preview
-    const effectiveCategoryTotals = { ...categoryTotals };
-    if (overviewTimeRange === 'THIS_MONTH' && recurringExpenseLogged === 0) {
-      recurringTemplates.filter((t) => t.isActive).forEach((t) => {
-        effectiveCategoryTotals[t.category] = (effectiveCategoryTotals[t.category] || 0) + t.amount;
-      });
-    }
-
-    const effectiveTotal = Object.values(effectiveCategoryTotals).reduce((s, a) => s + a, 0);
-
-    const categoryColorMap: Record<string, string> = {
-      Payroll: '#4F46E5',    // Indigo
-      Office: '#10B981',     // Emerald
-      IT: '#F59E0B',         // Amber
-      Operations: '#8B5CF6', // Purple
-      Meals: '#EC4899',      // Pink
-      Travel: '#06B6D4',     // Cyan
-      Marketing: '#F97316',  // Orange
-    };
-
-    const sortedCategories = Object.entries(effectiveCategoryTotals)
-      .sort((a, b) => b[1] - a[1])
-      .map(([cat, amt]) => ({
-        category: cat,
-        amount: amt,
-        percentage: effectiveTotal > 0 ? Math.round((amt / effectiveTotal) * 100) : 0,
-        color: categoryColorMap[cat] || '#6B7280',
-      }));
-
-    // Forecasted Expense computed strictly from actual recorded expenses & recurring commitments
-    let forecastAmount = 0;
+    // Forecasted Expense formula (transparently surfaced on Card 4):
+    // - Current/Future Month: Logged expenses so far + active Monthly recurring commitments not yet posted
+    // - Past Closed Month: Actual closed expenses recorded in that month
+    // - All Time: Total recorded expenses + pending Monthly recurring commitments for the current month
+    let forecastAmount = totalExpense;
     let forecastSubtitle = '';
-    let forecastBadge = 'Projected Run-rate';
+    let forecastBadge = 'Month-End Run-rate';
 
-    switch (overviewTimeRange) {
-      case 'THIS_MONTH':
-        forecastAmount = totalExpense + (recurringExpenseLogged === 0 ? totalMonthlyCommitment : pendingRecurringForMonth);
-        forecastSubtitle =
-          forecastAmount > 0
-            ? `Commitments (${formatCurrency(totalMonthlyCommitment)}) + logged spend`
+    if (isAllMonths) {
+      forecastAmount = totalExpense + pendingRecurringForMonth;
+      forecastBadge = pendingRecurringForMonth > 0 ? 'Incl. Pending This Month' : 'Actual + Commitments';
+      forecastSubtitle =
+        pendingRecurringForMonth > 0
+          ? `Recorded (${formatCurrency(totalExpense)}) + Pending ${formatMonthYear(thisMonthYm)} (${formatCurrency(pendingRecurringForMonth)})`
+          : totalExpense > 0
+            ? `All active ${formatMonthYear(thisMonthYm)} commitments posted`
             : 'No expenses or commitments recorded';
-        forecastBadge = 'Month-End Run-rate';
-        break;
-      case 'LAST_MONTH':
-        forecastAmount = totalExpense;
-        forecastSubtitle =
-          totalExpense > 0 ? `Closed at ${formatCurrency(totalExpense)}` : 'No expenses recorded last month';
-        forecastBadge = 'Actual Closed';
-        break;
-      case 'LAST_QUARTER':
-        forecastAmount = totalExpense > 0 ? totalExpense : totalMonthlyCommitment * 3;
-        forecastSubtitle =
-          totalMonthlyCommitment > 0
-            ? `Quarterly run-rate (${formatCurrency(totalMonthlyCommitment * 3)} base commitments)`
-            : 'Based on recorded quarterly expenses';
-        forecastBadge = 'Quarterly Run-rate';
-        break;
-      case 'THIS_YEAR':
-        forecastAmount =
-          totalMonthlyCommitment > 0 ? totalMonthlyCommitment * 12 + oneTimeExpenseLogged : totalExpense;
-        forecastSubtitle =
-          totalMonthlyCommitment > 0
-            ? `Annualized pacing for ${currentFy.fyLabel} across 12 months`
-            : `Based on recorded ${currentFy.fyLabel} expenses`;
-        forecastBadge = 'Annual Pacing';
-        break;
-      case 'LAST_YEAR':
-        forecastAmount = totalExpense;
-        forecastSubtitle =
-          totalExpense > 0
-            ? `Closed at ${formatCurrency(totalExpense)}`
-            : `No expenses recorded for ${lastFy.fyLabel}`;
-        forecastBadge = 'Actual Closed';
-        break;
+    } else if (isCurrentOrFutureMonth) {
+      forecastAmount = totalExpense + pendingRecurringForMonth;
+      forecastBadge = 'Month-End Run-rate';
+      forecastSubtitle =
+        pendingRecurringForMonth > 0
+          ? `Logged (${formatCurrency(totalExpense)}) + Pending Recurring (${formatCurrency(pendingRecurringForMonth)})`
+          : forecastAmount > 0
+            ? `All active monthly commitments posted (${formatCurrency(totalMonthlyCommitment)})`
+            : 'No expenses or commitments recorded';
+    } else {
+      forecastAmount = totalExpense;
+      forecastBadge = 'Actual Closed';
+      forecastSubtitle =
+        totalExpense > 0
+          ? `Closed actuals for ${periodLabel}`
+          : `No expenses recorded for ${periodLabel}`;
     }
 
     return {
-      rangeLabel: currentRangeObj.label,
-      periodLabel: currentRangeObj.periodLabel,
+      periodLabel,
       totalExpense,
       recurringExpenseLogged,
       displayRecurringExpense,
+      showingUnpostedCommitments,
       recurringPercentage,
       oneTimeExpenseLogged,
       oneTimePercentage,
       totalEntriesCount: rangeExpenses.length,
-      recurringEntriesCount: rangeExpenses.filter((e) => e.isRecurring).length,
-      oneTimeEntriesCount: rangeExpenses.filter((e) => !e.isRecurring).length,
       pendingRecurringForMonth,
-      sortedCategories,
       forecastAmount,
       forecastSubtitle,
       forecastBadge,
     };
-  }, [overviewTimeRange, expenses, recurringTemplates, totalMonthlyCommitment]);
-
-  // Date filtering logic (Indian Financial Year Apr-Mar & Quarters Q1 Apr-Jun..Q4 Jan-Mar)
-  const dateRange = useMemo(() => {
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
-
-    const startOfDay = (d: Date) => {
-      const newD = new Date(d);
-      newD.setHours(0, 0, 0, 0);
-      return newD;
-    };
-
-    switch (dateFilter) {
-      case 'Last 7 Days':
-        return { start: startOfDay(new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000)), end: today };
-      case 'Last 15 Days':
-        return { start: startOfDay(new Date(today.getTime() - 14 * 24 * 60 * 60 * 1000)), end: today };
-      case 'Last 30 Days':
-        return { start: startOfDay(new Date(today.getTime() - 29 * 24 * 60 * 60 * 1000)), end: today };
-      case 'This Month':
-        return {
-          start: new Date(today.getFullYear(), today.getMonth(), 1, 0, 0, 0, 0),
-          end: new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59, 999),
-        };
-      case 'This Quarter':
-        return { start: currentQuarter.start, end: currentQuarter.end };
-      case 'This Year':
-        return { start: currentFy.start, end: currentFy.end };
-      case 'Last Month':
-        return {
-          start: new Date(today.getFullYear(), today.getMonth() - 1, 1, 0, 0, 0, 0),
-          end: new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59, 999),
-        };
-      case 'Last Year':
-        return { start: lastFy.start, end: lastFy.end };
-      case 'Custom Range':
-        return {
-          start: customStart ? startOfDay(new Date(customStart)) : new Date(0),
-          end: customEnd ? new Date(new Date(customEnd).setHours(23, 59, 59, 999)) : today,
-        };
-      default:
-        return null;
-    }
-  }, [dateFilter, customStart, customEnd, currentQuarter, currentFy, lastFy]);
+  }, [selectedMonth, thisMonthYm, expenses, recurringTemplates, totalMonthlyCommitment]);
 
   // Filtered expenses list for table ledger
   const filteredExpenses = useMemo(() => {
     return expenses.filter((e) => {
+      // Month filter
+      if (selectedMonth !== 'ALL' && !(e.date || '').startsWith(selectedMonth)) return false;
       // Search filter
       if (expenseSearch.trim()) {
         const query = expenseSearch.toLowerCase().trim();
@@ -497,51 +413,28 @@ const Expenses: React.FC = () => {
       // Type filter
       if (typeFilter === 'Recurring' && !e.isRecurring) return false;
       if (typeFilter === 'One-Time' && e.isRecurring) return false;
-      // Date filter
-      if (dateRange) {
-        const d = new Date(e.date);
-        if (d < dateRange.start || d > dateRange.end) return false;
-      }
       return true;
     });
-  }, [expenses, expenseSearch, categoryFilter, typeFilter, dateRange]);
+  }, [expenses, selectedMonth, expenseSearch, categoryFilter, typeFilter]);
 
-  // Comparison interfaces
-  interface CategoryDiff {
-    category: string;
-    currentAmount: number;
-    previousAmount: number;
-    diff: number;
-    percentChange: number;
-    color: string;
-  }
+  // Comparative metrics (compares selected month against its previous calendar month)
+  const periodComparison = useMemo(() => {
+    if (selectedMonth === 'ALL') {
+      return {
+        hasComparison: false,
+        currentPeriodName: '',
+        previousPeriodName: '',
+        currentTotal: 0,
+        previousTotal: 0,
+        diff: 0,
+        percentChange: 0,
+        pendingNote: undefined as string | undefined,
+      };
+    }
 
-  // Aggregate data for category chart
-  const getMonthYear = (dateStr: string) => {
-    const d = new Date(dateStr);
-    return d.toLocaleString('default', { month: 'short', year: 'numeric' });
-  };
+    const [y, m] = selectedMonth.split('-').map(Number);
+    const prevMonthYm = getYearMonthStr(new Date(y, m - 2, 1));
 
-  const categoryColorMap: Record<string, string> = {
-    Payroll: '#4F46E5',
-    Office: '#10B981',
-    IT: '#F59E0B',
-    Operations: '#8B5CF6',
-    Meals: '#EC4899',
-    Travel: '#06B6D4',
-    Marketing: '#F97316',
-  };
-
-  // Comparative metrics and Chart data
-  const { periodComparison, chartData, activeCategories } = useMemo(() => {
-    let currentExpenses: Expense[] = [];
-    let previousExpenses: Expense[] = [];
-    let currentPeriodName = '';
-    let previousPeriodName = '';
-    let hasComparison = false;
-    let chartExpenses: Expense[] = filteredExpenses;
-
-    // Filter candidate expenses according to search, category, and type filters
     const baseExpenses = expenses.filter((e) => {
       if (categoryFilter !== 'All' && e.category !== categoryFilter) return false;
       if (typeFilter === 'Recurring' && !e.isRecurring) return false;
@@ -556,142 +449,30 @@ const Expenses: React.FC = () => {
       return true;
     });
 
-    if (dateFilter === 'This Month') {
-      hasComparison = true;
-      currentPeriodName = `This Month (${formatMonthYear(thisMonthYm)})`;
-      previousPeriodName = `Last Month (${formatMonthYear(lastMonthYm)})`;
-      currentExpenses = baseExpenses.filter((e) => e.date.startsWith(thisMonthYm));
-      previousExpenses = baseExpenses.filter((e) => e.date.startsWith(lastMonthYm));
-      chartExpenses = [...previousExpenses, ...currentExpenses];
-    } else if (dateFilter === 'This Quarter') {
-      hasComparison = true;
-      currentPeriodName = `This Quarter (${currentQuarter.fullLabel})`;
-      previousPeriodName = `Last Quarter (${previousQuarter.fullLabel})`;
-      currentExpenses = baseExpenses.filter((e) => currentQuarter.monthPrefixes.includes(e.date.slice(0, 7)));
-      previousExpenses = baseExpenses.filter((e) => previousQuarter.monthPrefixes.includes(e.date.slice(0, 7)));
-      chartExpenses = [...previousExpenses, ...currentExpenses];
-    } else if (dateFilter === 'This Year') {
-      hasComparison = true;
-      currentPeriodName = `This Year (${currentFy.fyLabel})`;
-      previousPeriodName = `Last Year (${lastFy.fyLabel})`;
-      currentExpenses = baseExpenses.filter((e) => e.date >= currentFy.startStr && e.date <= currentFy.endStr);
-      previousExpenses = baseExpenses.filter((e) => e.date >= lastFy.startStr && e.date <= lastFy.endStr);
-      chartExpenses = [...previousExpenses, ...currentExpenses];
-    } else if (dateFilter === 'Last Year') {
-      hasComparison = true;
-      const priorFy = getFinancialYearDateRange(currentFyStart - 2);
-      currentPeriodName = `Last Year (${lastFy.fyLabel})`;
-      previousPeriodName = `Prior Year (${priorFy.fyLabel})`;
-      currentExpenses = baseExpenses.filter((e) => e.date >= lastFy.startStr && e.date <= lastFy.endStr);
-      previousExpenses = baseExpenses.filter((e) => e.date >= priorFy.startStr && e.date <= priorFy.endStr);
-      chartExpenses = [...previousExpenses, ...currentExpenses];
-    } else if (dateFilter === 'Last Month') {
-      hasComparison = true;
-      currentPeriodName = formatMonthYear(lastMonthYm);
-      previousPeriodName = formatMonthYear(twoMonthsAgoYm);
-      currentExpenses = baseExpenses.filter((e) => e.date.startsWith(lastMonthYm));
-      previousExpenses = baseExpenses.filter((e) => e.date.startsWith(twoMonthsAgoYm));
-      chartExpenses = [...previousExpenses, ...currentExpenses];
-    } else {
-      chartExpenses = filteredExpenses;
-    }
+    const currentExpenses = baseExpenses.filter((e) => (e.date || '').startsWith(selectedMonth));
+    const previousExpenses = baseExpenses.filter((e) => (e.date || '').startsWith(prevMonthYm));
 
     const currentTotal = currentExpenses.reduce((s, e) => s + e.amount, 0);
     const previousTotal = previousExpenses.reduce((s, e) => s + e.amount, 0);
     const diff = currentTotal - previousTotal;
     const percentChange = previousTotal > 0 ? Math.round((diff / previousTotal) * 100) : 0;
 
-    const allCategoriesInvolved = Array.from(
-      new Set([...currentExpenses.map((e) => e.category), ...previousExpenses.map((e) => e.category)])
-    );
-
-    const categoryComparisons: CategoryDiff[] = allCategoriesInvolved.map((cat) => {
-      const cAmt = currentExpenses.filter((e) => e.category === cat).reduce((s, e) => s + e.amount, 0);
-      const pAmt = previousExpenses.filter((e) => e.category === cat).reduce((s, e) => s + e.amount, 0);
-      const cDiff = cAmt - pAmt;
-      const cPct = pAmt > 0 ? Math.round((cDiff / pAmt) * 100) : cAmt > 0 ? 100 : 0;
-      return {
-        category: cat,
-        currentAmount: cAmt,
-        previousAmount: pAmt,
-        diff: cDiff,
-        percentChange: cPct,
-        color: categoryColorMap[cat] || '#6B7280',
-      };
-    }).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
-
     let pendingNote: string | undefined = undefined;
-    if (dateFilter === 'This Month' && pendingTemplatesForTargetMonth.length > 0) {
-      pendingNote = `${pendingTemplatesForTargetMonth.length} recurring commitments pending to post for Nov`;
+    if (selectedMonth >= thisMonthYm && pendingTemplatesForTargetMonth.length > 0) {
+      pendingNote = `${pendingTemplatesForTargetMonth.length} recurring commitments pending to post for ${formatMonthYear(targetPostingMonth)}`;
     }
 
-    const grouped = chartExpenses.reduce((acc, curr) => {
-      const month = getMonthYear(curr.date);
-      if (!acc[month]) acc[month] = { name: month };
-      if (!acc[month][curr.category]) acc[month][curr.category] = 0;
-      acc[month][curr.category] += curr.amount;
-      return acc;
-    }, {} as Record<string, Record<string, any>>);
-
-    const sortedChartData = Object.values(grouped).sort((a, b) => {
-      const da = new Date('1 ' + a.name);
-      const db = new Date('1 ' + b.name);
-      return da.getTime() - db.getTime();
-    });
-
-    const activeCats = new Set<string>();
-    sortedChartData.forEach((row) => {
-      Object.keys(row).forEach((k) => {
-        if (k !== 'name') activeCats.add(k);
-      });
-    });
-
     return {
-      periodComparison: {
-        hasComparison,
-        currentPeriodName,
-        previousPeriodName,
-        currentTotal,
-        previousTotal,
-        diff,
-        percentChange,
-        categoryComparisons,
-        pendingNote,
-      },
-      chartData: sortedChartData,
-      activeCategories: Array.from(activeCats),
+      hasComparison: true,
+      currentPeriodName: formatMonthYear(selectedMonth),
+      previousPeriodName: formatMonthYear(prevMonthYm),
+      currentTotal,
+      previousTotal,
+      diff,
+      percentChange,
+      pendingNote,
     };
-  }, [dateFilter, expenses, categoryFilter, typeFilter, expenseSearch, pendingTemplatesForTargetMonth, filteredExpenses]);
-
-  // Type breakdown for the current period (% and actuals of Recurring vs One-time)
-  const typeBreakdown = useMemo(() => {
-    const recurringAmount = filteredExpenses
-      .filter((e) => e.isRecurring)
-      .reduce((sum, e) => sum + e.amount, 0);
-    const oneTimeAmount = filteredExpenses
-      .filter((e) => !e.isRecurring)
-      .reduce((sum, e) => sum + e.amount, 0);
-    const totalAmount = recurringAmount + oneTimeAmount;
-
-    const recurringPct = totalAmount > 0 ? Math.round((recurringAmount / totalAmount) * 100) : 0;
-    const oneTimePct = totalAmount > 0 ? 100 - recurringPct : 0;
-
-    const pieData = [
-      { name: 'Recurring Expense', value: recurringAmount, color: '#10B981' },
-      { name: 'One-time Expense', value: oneTimeAmount, color: '#F59E0B' },
-    ].filter((d) => d.value > 0);
-
-    return {
-      recurringAmount,
-      oneTimeAmount,
-      totalAmount,
-      recurringPct,
-      oneTimePct,
-      recurringCount: filteredExpenses.filter((e) => e.isRecurring).length,
-      oneTimeCount: filteredExpenses.filter((e) => !e.isRecurring).length,
-      pieData: pieData.length > 0 ? pieData : [{ name: 'No Expense', value: 1, color: '#E5E7EB' }],
-    };
-  }, [filteredExpenses]);
+  }, [selectedMonth, thisMonthYm, targetPostingMonth, expenses, categoryFilter, typeFilter, expenseSearch, pendingTemplatesForTargetMonth]);
 
   // 1-Click Apply all recurring expenses for the selected month
   const handleApplyRecurringForMonth = (monthStr: string) => {
@@ -1021,23 +802,38 @@ const Expenses: React.FC = () => {
             </p>
           </div>
 
-          {/* Time Range Filter Bar */}
-          <div className="inline-flex p-1 bg-gray-100 rounded-xl border border-gray-200 self-start sm:self-auto shadow-inner text-xs">
-            {dynamicOverviewRanges.map((rng) => {
-              const isSelected = overviewTimeRange === rng.id;
-              return (
-                <button
-                  key={rng.id}
-                  onClick={() => setOverviewTimeRange(rng.id)}
-                  className={`px-3 py-1.5 rounded-lg font-medium transition-all duration-150 ${isSelected
-                      ? 'bg-white text-indigo-600 shadow-sm font-semibold'
-                      : 'text-gray-600 hover:text-gray-900 hover:bg-gray-200/50'
-                    }`}
-                >
-                  {rng.label}
-                </button>
-              );
-            })}
+          {/* Filter Month Dropdown (aligned with Invoices Tab) */}
+          <div className="flex items-center gap-2 bg-white border border-gray-300 rounded-lg px-3 py-2 shadow-2xs hover:border-gray-400 transition-colors self-start sm:self-auto">
+            <Calendar className="w-4 h-4 text-indigo-600 flex-shrink-0" />
+            <span className="text-xs font-semibold text-gray-600 whitespace-nowrap">Filter Month:</span>
+            <select
+              value={selectedMonth}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedMonth(val);
+                if (val !== 'ALL') {
+                  setTargetPostingMonth(val);
+                }
+              }}
+              className="bg-transparent text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer pr-1"
+            >
+              <option value="ALL">All Months (All Time)</option>
+              {availableMonths.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            {selectedMonth !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedMonth('ALL')}
+                className="text-gray-400 hover:text-rose-600 ml-0.5 p-0.5 rounded transition-colors"
+                title="Reset to All Months"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -1068,7 +864,7 @@ const Expenses: React.FC = () => {
                 <Repeat className="w-5 h-5" />
               </div>
               <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-100">
-                {overviewMetrics.recurringPercentage}% of total
+                {overviewMetrics.showingUnpostedCommitments ? 'Committed' : `${overviewMetrics.recurringPercentage}% of total`}
               </span>
             </div>
             <div className="mt-3">
@@ -1076,6 +872,11 @@ const Expenses: React.FC = () => {
               <h3 className="text-2xl sm:text-[26px] font-bold font-heading text-gray-900 tracking-tight mt-1">
                 {formatCurrency(overviewMetrics.displayRecurringExpense)}
               </h3>
+              {overviewMetrics.showingUnpostedCommitments && (
+                <p className="text-[11px] text-gray-500 mt-1">
+                  Active monthly commitments (not yet posted)
+                </p>
+              )}
             </div>
           </div>
 
@@ -1112,6 +913,9 @@ const Expenses: React.FC = () => {
               <h3 className="text-2xl sm:text-[26px] font-bold font-heading text-gray-900 tracking-tight mt-1">
                 {formatCurrency(overviewMetrics.forecastAmount)}
               </h3>
+              <p className="text-[11px] text-gray-500 mt-1 leading-snug">
+                {overviewMetrics.forecastSubtitle}
+              </p>
             </div>
           </div>
         </div>
@@ -1223,40 +1027,18 @@ const Expenses: React.FC = () => {
                 </select>
               </div>
 
-              {/* Date Filter */}
-              <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 shadow-2xs">
-                <Calendar className="w-3.5 h-3.5 text-gray-400" />
-                <select
-                  className="focus:outline-none text-xs bg-transparent cursor-pointer font-medium text-gray-700"
-                  value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
-                >
-                  <option value="This Month">This Month (vs Last Month)</option>
-                  <option value="This Quarter">This Quarter ({currentQuarter.label})</option>
-                  <option value="This Year">This FY ({currentFy.fyLabel})</option>
-                  <option value="Last Year">Last FY ({lastFy.fyLabel})</option>
-                  <option value="Last Month">Last Month (vs Prev Month)</option>
-                  <option value="Last 30 Days">Last 30 Days</option>
-                  <option value="Maximum">All Time</option>
-                  <option value="Custom Range">Custom Range</option>
-                </select>
-              </div>
-
-              {dateFilter === 'Custom Range' && (
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="date"
-                    className="border border-gray-300 rounded px-2 py-1 text-xs"
-                    value={customStart}
-                    onChange={(e) => setCustomStart(e.target.value)}
-                  />
-                  <span className="text-gray-400">to</span>
-                  <input
-                    type="date"
-                    className="border border-gray-300 rounded px-2 py-1 text-xs"
-                    value={customEnd}
-                    onChange={(e) => setCustomEnd(e.target.value)}
-                  />
+              {selectedMonth !== 'ALL' && (
+                <div className="flex items-center gap-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs px-2.5 py-1 rounded-md font-medium">
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>{selectedMonthLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMonth('ALL')}
+                    className="hover:text-indigo-900 ml-0.5"
+                    title="Clear month filter to show all expenses"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </div>
               )}
             </div>
@@ -1266,197 +1048,67 @@ const Expenses: React.FC = () => {
             </div>
           </div>
 
-          {/* 2-Column Expense Breakdown Section */}
-          <div className="space-y-4">
-            {/* Period Comparison & Variance Summary Banner */}
-            {periodComparison.hasComparison && (
-              <div className="bg-gradient-to-r from-gray-50 via-indigo-50/20 to-gray-50 p-4 rounded-xl border border-gray-200/90 text-xs shadow-2xs">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`p-2 rounded-lg flex-shrink-0 ${periodComparison.diff <= 0
-                          ? 'bg-emerald-100 text-emerald-700'
-                          : 'bg-amber-100 text-amber-700'
-                        }`}
-                    >
-                      {periodComparison.diff <= 0 ? (
-                        <TrendingDown className="w-5 h-5" />
-                      ) : (
-                        <TrendingUp className="w-5 h-5" />
+          {/* Period Comparison & Variance Summary Banner */}
+          {periodComparison.hasComparison && (
+            <div className="bg-gradient-to-r from-gray-50 via-indigo-50/20 to-gray-50 p-4 rounded-xl border border-gray-200/90 text-xs shadow-2xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`p-2 rounded-lg flex-shrink-0 ${periodComparison.diff <= 0
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-amber-100 text-amber-700'
+                      }`}
+                  >
+                    {periodComparison.diff <= 0 ? (
+                      <TrendingDown className="w-5 h-5" />
+                    ) : (
+                      <TrendingUp className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-gray-900 text-sm">
+                        {periodComparison.currentPeriodName} vs {periodComparison.previousPeriodName}
+                      </span>
+                      <span
+                        className={`text-xs font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${periodComparison.diff <= 0
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            : 'bg-amber-100 text-amber-800 border border-amber-200'
+                          }`}
+                      >
+                        {periodComparison.diff > 0 ? '+' : ''}
+                        {formatCurrency(periodComparison.diff)} ({periodComparison.percentChange > 0 ? '+' : ''}
+                        {periodComparison.percentChange}%)
+                      </span>
+                    </div>
+                    <p className="text-gray-500 text-xs mt-0.5">
+                      Current Period: <strong className="text-gray-800">{formatCurrency(periodComparison.currentTotal)}</strong>
+                      {' · '}
+                      Previous Period: <strong className="text-gray-800">{formatCurrency(periodComparison.previousTotal)}</strong>
+                      {periodComparison.pendingNote && (
+                        <span className="text-indigo-600 font-medium ml-1.5">
+                          ({periodComparison.pendingNote})
+                        </span>
                       )}
-                    </div>
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-gray-900 text-sm">
-                          {periodComparison.currentPeriodName} vs {periodComparison.previousPeriodName}
-                        </span>
-                        <span
-                          className={`text-xs font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${periodComparison.diff <= 0
-                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                              : 'bg-amber-100 text-amber-800 border border-amber-200'
-                            }`}
-                        >
-                          {periodComparison.diff > 0 ? '+' : ''}
-                          {formatCurrency(periodComparison.diff)} ({periodComparison.percentChange > 0 ? '+' : ''}
-                          {periodComparison.percentChange}%)
-                        </span>
-                      </div>
-                      <p className="text-gray-500 text-xs mt-0.5">
-                        Current Period: <strong className="text-gray-800">{formatCurrency(periodComparison.currentTotal)}</strong>
-                        {' · '}
-                        Previous Period: <strong className="text-gray-800">{formatCurrency(periodComparison.previousTotal)}</strong>
-                        {periodComparison.pendingNote && (
-                          <span className="text-indigo-600 font-medium ml-1.5">
-                            ({periodComparison.pendingNote})
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="text-left sm:text-right self-start sm:self-auto">
-                    <span className="text-[10px] uppercase font-semibold tracking-wider text-gray-400 block">
-                      Net Period Difference
-                    </span>
-                    <span
-                      className={`text-sm font-bold font-heading ${periodComparison.diff <= 0 ? 'text-emerald-700' : 'text-amber-700'
-                        }`}
-                    >
-                      {periodComparison.diff <= 0 ? 'Decreased by ' : 'Increased by '}
-                      {formatCurrency(Math.abs(periodComparison.diff))}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* 2-Column Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-              {/* Column 1: Expense Breakdown by Category */}
-              <div className="lg:col-span-7 bg-white p-6 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-between">
-                <div>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-                    <div>
-                      <h3 className="text-base font-heading font-bold text-gray-900">Expenses Breakdown by Category</h3>
-                      <p className="text-xs text-gray-500">
-                        {periodComparison.hasComparison
-                          ? `Monthly category volume for ${periodComparison.currentPeriodName}`
-                          : 'Monthly expense volume across categories'}
-                      </p>
-                    </div>
-                    <span className="text-xs text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-md font-semibold self-start sm:self-auto">
-                      {chartData.length} {chartData.length === 1 ? 'Month Tracked' : 'Months Tracked'}
-                    </span>
-                  </div>
-
-                  <div className="h-64 sm:h-72">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={chartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F3F4F6" />
-                        <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 12 }} />
-                        <YAxis
-                          axisLine={false}
-                          tickLine={false}
-                          tick={{ fill: '#6B7280', fontSize: 11 }}
-                          tickFormatter={(val) => `₹${val >= 1000 ? `${Math.round(val / 1000)}k` : val}`}
-                        />
-                        <RechartsTooltip cursor={{ fill: '#F9FAFB' }} formatter={(val) => [`₹${Number(val).toLocaleString()}`, undefined]} />
-                        <Legend iconType="circle" wrapperStyle={{ paddingTop: '10px' }} />
-                        {activeCategories.map((category) => (
-                          <Bar
-                            key={category}
-                            dataKey={category}
-                            fill={categoryColorMap[category] || '#6366F1'}
-                            radius={[4, 4, 0, 0]}
-                          />
-                        ))}
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              </div>
-
-              {/* Column 2: Expense Breakdown by Type (Pie Chart) */}
-              <div className="lg:col-span-5 bg-white p-6 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-between">
-                <div>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
-                    <div>
-                      <h3 className="text-base font-heading font-bold text-gray-900">Expense Breakdown by Type</h3>
-                      <p className="text-xs text-gray-500">Recurring commitments vs one-time expenses</p>
-                    </div>
-                    <span className="text-xs text-gray-700 bg-gray-100 px-2.5 py-1 rounded-md font-semibold self-start sm:self-auto">
-                      Total: {formatCurrency(typeBreakdown.totalAmount)}
-                    </span>
-                  </div>
-
-                  <div className="h-52 sm:h-56 relative flex items-center justify-center">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={typeBreakdown.pieData}
-                          cx="50%"
-                          cy="50%"
-                          innerRadius={55}
-                          outerRadius={85}
-                          paddingAngle={3}
-                          dataKey="value"
-                        >
-                          {typeBreakdown.pieData.map((entry, index) => (
-                            <Cell key={`type-cell-${index}`} fill={entry.color} stroke="#FFFFFF" strokeWidth={2} />
-                          ))}
-                        </Pie>
-                        <RechartsTooltip
-                          formatter={(val) => [
-                            `${formatCurrency(Number(val))} (${typeBreakdown.totalAmount > 0 ? Math.round((Number(val) / typeBreakdown.totalAmount) * 100) : 0}%)`,
-                            'Amount',
-                          ]}
-                        />
-                      </PieChart>
-                    </ResponsiveContainer>
+                    </p>
                   </div>
                 </div>
 
-                {/* Actuals & % Detail Cards */}
-                <div className="grid grid-cols-2 gap-3 mt-3 pt-3 border-t border-gray-100">
-                  <div className="p-3 bg-emerald-50/70 border border-emerald-100 rounded-xl">
-                    <div className="flex items-center gap-1.5 text-xs text-emerald-800 font-semibold mb-1">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                      <span>Recurring Expense</span>
-                    </div>
-                    <div className="flex items-baseline justify-between mt-1">
-                      <span className="text-base font-bold font-heading text-gray-900">
-                        {formatCurrency(typeBreakdown.recurringAmount)}
-                      </span>
-                      <span className="text-xs font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-full">
-                        {typeBreakdown.recurringPct}%
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-gray-500 block mt-0.5">
-                      {typeBreakdown.recurringCount} obligations paid
-                    </span>
-                  </div>
-
-                  <div className="p-3 bg-amber-50/70 border border-amber-100 rounded-xl">
-                    <div className="flex items-center gap-1.5 text-xs text-amber-800 font-semibold mb-1">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                      <span>One-Time Expense</span>
-                    </div>
-                    <div className="flex items-baseline justify-between mt-1">
-                      <span className="text-base font-bold font-heading text-gray-900">
-                        {formatCurrency(typeBreakdown.oneTimeAmount)}
-                      </span>
-                      <span className="text-xs font-bold text-amber-700 bg-amber-100/80 px-2 py-0.5 rounded-full">
-                        {typeBreakdown.oneTimePct}%
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-gray-500 block mt-0.5">
-                      {typeBreakdown.oneTimeCount} variable expenses
-                    </span>
-                  </div>
+                <div className="text-left sm:text-right self-start sm:self-auto">
+                  <span className="text-[10px] uppercase font-semibold tracking-wider text-gray-400 block">
+                    Net Period Difference
+                  </span>
+                  <span
+                    className={`text-sm font-bold font-heading ${periodComparison.diff <= 0 ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                  >
+                    {periodComparison.diff <= 0 ? 'Decreased by ' : 'Increased by '}
+                    {formatCurrency(Math.abs(periodComparison.diff))}
+                  </span>
                 </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* Expenses Table */}
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">

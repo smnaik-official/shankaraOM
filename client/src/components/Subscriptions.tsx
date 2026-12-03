@@ -92,6 +92,7 @@ export const Subscriptions: React.FC = () => {
   const clientList = useMemo(() => getStoredClients(), []);
 
   const shouldPersistRef = useRef(false);
+  const shouldPersistCategoriesRef = useRef(false);
 
   // Listen for cloud sync & cross-tab updates
   useEffect(() => {
@@ -99,11 +100,19 @@ export const Subscriptions: React.FC = () => {
       shouldPersistRef.current = false;
       setSubscriptions(getStoredSubscriptions());
     };
+    const handleCategorySync = () => {
+      shouldPersistCategoriesRef.current = false;
+      setCategories(getStoredSubscriptionCategories());
+    };
     window.addEventListener('subscriptions_updated', handleSync);
+    window.addEventListener('subscription_categories_updated', handleCategorySync);
     window.addEventListener('storage', handleSync);
+    window.addEventListener('storage', handleCategorySync);
     return () => {
       window.removeEventListener('subscriptions_updated', handleSync);
+      window.removeEventListener('subscription_categories_updated', handleCategorySync);
       window.removeEventListener('storage', handleSync);
+      window.removeEventListener('storage', handleCategorySync);
     };
   }, []);
 
@@ -115,8 +124,10 @@ export const Subscriptions: React.FC = () => {
     window.dispatchEvent(new CustomEvent('notifications-changed'));
   }, [subscriptions]);
 
-  // Save categories to localStorage
+  // Save categories to localStorage & MongoDB only on user mutations
   useEffect(() => {
+    if (!shouldPersistCategoriesRef.current) return;
+    shouldPersistCategoriesRef.current = false;
     saveStoredSubscriptionCategories(categories);
   }, [categories]);
 
@@ -132,6 +143,7 @@ export const Subscriptions: React.FC = () => {
     }
 
     const updated = [...categories, trimmed];
+    shouldPersistCategoriesRef.current = true;
     setCategories(updated);
     setNewCategoryName('');
     setCategoryError(null);
@@ -163,6 +175,7 @@ export const Subscriptions: React.FC = () => {
     }
 
     const updated = categories.filter((c) => c !== catToRemove);
+    shouldPersistCategoriesRef.current = true;
     setCategories(updated);
 
     if (formData.category === catToRemove) {

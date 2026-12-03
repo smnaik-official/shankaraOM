@@ -36,7 +36,15 @@ export const getStoredSubscriptionCategories = (): string[] => {
     const raw = localStorage.getItem(STORAGE_KEY_CATEGORIES);
     if (!raw) return DEFAULT_SUBSCRIPTION_CATEGORIES;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SUBSCRIPTION_CATEGORIES;
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_SUBSCRIPTION_CATEGORIES;
+    const normalized = Array.from(
+      new Set(
+        parsed
+          .map((item: any) => (typeof item === 'string' ? item.trim() : String(item?.name || '').trim()))
+          .filter(Boolean)
+      )
+    );
+    return normalized.length > 0 ? normalized : DEFAULT_SUBSCRIPTION_CATEGORIES;
   } catch {
     return DEFAULT_SUBSCRIPTION_CATEGORIES;
   }
@@ -44,7 +52,12 @@ export const getStoredSubscriptionCategories = (): string[] => {
 
 export const saveStoredSubscriptionCategories = (cats: string[]): void => {
   try {
-    localStorage.setItem(STORAGE_KEY_CATEGORIES, JSON.stringify(cats));
+    const normalized = Array.from(
+      new Set(cats.map((c) => c.trim()).filter(Boolean))
+    );
+    localStorage.setItem(STORAGE_KEY_CATEGORIES, JSON.stringify(normalized));
+    const docs = normalized.map((name, idx) => ({ id: `sub-cat-${idx + 1}`, name }));
+    apiBatchSave('subscription_categories', docs).catch(console.warn);
   } catch (e) {
     console.error('Failed to save categories:', e);
   }
