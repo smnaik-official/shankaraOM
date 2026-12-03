@@ -106,7 +106,7 @@ The admin panel is protected with JWT token authentication:
 
 ## ☁️ Centralized MongoDB Database
 
-The backend connects directly to MongoDB Atlas cluster `shankaraom.2nepkoh.mongodb.net` and manages the following collections:
+The backend connects to the MongoDB Atlas cluster configured via `MONGODB_URI` (`DB_NAME=shankara_admin_db`) and manages the following collections:
 - `invoices`: Client invoices (Company & Personal) with GST, SAC, items & PDF generation.
 - `recurring_templates`: Monthly retainers and recurring automation schedules.
 - `credit_notes`: Credit notes and adjustments.

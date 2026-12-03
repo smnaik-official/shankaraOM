@@ -3,8 +3,10 @@ node_modules/
 
 # Secrets & Environment Variables (keep .env.example)
 .env
-.env.local
-.env.*.local
+.env.*
+*.env
+*.pem
+*.key
 !*.env.example
 
 # Logs & Runtime Dumps

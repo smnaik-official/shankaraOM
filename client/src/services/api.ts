@@ -24,7 +24,7 @@ export async function checkDatabaseHealth(): Promise<DatabaseStatus> {
       const data = await res.json();
       return {
         connected: data.database?.connected ?? true,
-        cluster: data.database?.cluster ?? 'shankaraom.2nepkoh.mongodb.net',
+        cluster: data.database?.cluster ?? 'MongoDB Atlas',
         database: data.database?.database ?? 'shankara_admin_db',
         pingMs,
         lastChecked: new Date().toLocaleTimeString(),
@@ -33,7 +33,7 @@ export async function checkDatabaseHealth(): Promise<DatabaseStatus> {
     } else {
       return {
         connected: false,
-        cluster: 'shankaraom.2nepkoh.mongodb.net',
+        cluster: 'MongoDB Atlas',
         database: 'shankara_admin_db',
         pingMs,
         lastChecked: new Date().toLocaleTimeString(),
@@ -43,7 +43,7 @@ export async function checkDatabaseHealth(): Promise<DatabaseStatus> {
   } catch (err: any) {
     return {
       connected: false,
-      cluster: 'shankaraom.2nepkoh.mongodb.net',
+      cluster: 'MongoDB Atlas',
       database: 'shankara_admin_db',
       lastChecked: new Date().toLocaleTimeString(),
       error: err.message || 'Cannot reach backend server',

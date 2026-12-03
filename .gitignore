@@ -21,17 +21,22 @@ build/
 # --- Environment Variables, Keys & Secrets ---
 # Never commit credentials or live connection strings!
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+**/.env
+**/.env.*
 server/.env
 server/.env.local
 client/.env
 client/.env.local
 *.env
+*.pem
+*.key
+*.p12
+*.pfx
+.vercel/
 !*.env.example
 !server/.env.example
+!client/.env.example
 
 # --- Logs & Runtime Artifacts ---
 logs/
