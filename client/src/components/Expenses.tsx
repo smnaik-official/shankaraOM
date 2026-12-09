@@ -400,27 +400,32 @@ const Expenses: React.FC = () => {
     };
   }, [selectedMonth, thisMonthYm, expenses, recurringTemplates, totalMonthlyCommitment]);
 
-  // Filtered expenses list for table ledger
+  // Filtered expenses list for table ledger (deduplicated & sorted newest first)
   const filteredExpenses = useMemo(() => {
-    return expenses.filter((e) => {
-      // Month filter
-      if (selectedMonth !== 'ALL' && !(e.date || '').startsWith(selectedMonth)) return false;
-      // Search filter
-      if (expenseSearch.trim()) {
-        const query = expenseSearch.toLowerCase().trim();
-        const matchDesc = e.description.toLowerCase().includes(query);
-        const matchCat = e.category.toLowerCase().includes(query);
-        const matchAmount = e.amount.toString().includes(query) || formatCurrency(e.amount).toLowerCase().includes(query);
-        const matchDate = e.date.toLowerCase().includes(query) || formatDateDMY(e.date).toLowerCase().includes(query);
-        if (!matchDesc && !matchCat && !matchAmount && !matchDate) return false;
-      }
-      // Category filter
-      if (categoryFilter !== 'All' && e.category !== categoryFilter) return false;
-      // Type filter
-      if (typeFilter === 'Recurring' && !e.isRecurring) return false;
-      if (typeFilter === 'One-Time' && e.isRecurring) return false;
-      return true;
-    });
+    const seenIds = new Set<string>();
+    return expenses
+      .filter((e) => {
+        if (!e || (e.id && seenIds.has(e.id))) return false;
+        if (e.id) seenIds.add(e.id);
+        // Month filter
+        if (selectedMonth !== 'ALL' && !(e.date || '').trim().startsWith(selectedMonth)) return false;
+        // Search filter
+        if (expenseSearch.trim()) {
+          const query = expenseSearch.toLowerCase().trim();
+          const matchDesc = e.description.toLowerCase().includes(query);
+          const matchCat = e.category.toLowerCase().includes(query);
+          const matchAmount = e.amount.toString().includes(query) || formatCurrency(e.amount).toLowerCase().includes(query);
+          const matchDate = e.date.toLowerCase().includes(query) || formatDateDMY(e.date).toLowerCase().includes(query);
+          if (!matchDesc && !matchCat && !matchAmount && !matchDate) return false;
+        }
+        // Category filter
+        if (categoryFilter !== 'All' && e.category !== categoryFilter) return false;
+        // Type filter
+        if (typeFilter === 'Recurring' && !e.isRecurring) return false;
+        if (typeFilter === 'One-Time' && e.isRecurring) return false;
+        return true;
+      })
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   }, [expenses, selectedMonth, expenseSearch, categoryFilter, typeFilter]);
 
   // Comparative metrics (compares selected month against its previous calendar month)
@@ -1170,8 +1175,8 @@ const Expenses: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filteredExpenses.map((expense) => (
-                    <tr key={expense.id} className="hover:bg-gray-50 transition-colors">
+                  {filteredExpenses.map((expense, idx) => (
+                    <tr key={`${expense.id}-${idx}`} className="hover:bg-gray-50 transition-colors">
                       <td className="py-3.5 px-4 text-gray-700 font-medium whitespace-nowrap">
                         {formatDateDMY(expense.date)}
                       </td>
@@ -1384,6 +1389,7 @@ const Expenses: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {filteredRecurringTemplates.map((template) => {
+                    const isTemplateActive = template.isActive === true;
                     const historyDates = expenses
                       .filter((exp) => exp.recurringTemplateId === template.id)
                       .map((exp) => exp.date);
@@ -1391,7 +1397,7 @@ const Expenses: React.FC = () => {
                     const isAlreadyPosted = schedule.isDoneInTargetMonth;
 
                     return (
-                      <tr key={template.id} className="hover:bg-gray-50 transition-colors">
+                      <tr key={template.id} className={`hover:bg-gray-50 transition-colors ${!isTemplateActive ? 'opacity-70 bg-gray-50/40' : ''}`}>
                         {/* Title and Notes */}
                         <td className="py-3.5 px-4">
                           <div className="font-heading font-bold text-gray-900 text-sm">{template.title}</div>
@@ -1413,10 +1419,16 @@ const Expenses: React.FC = () => {
                             <Calendar className="w-3.5 h-3.5 text-gray-400" />
                             <span>Day {template.dayOfMonth} ({template.frequency})</span>
                           </div>
-                          {schedule.nextDueDate && (
+                          {!isTemplateActive ? (
                             <div className="text-[10px] text-gray-400 mt-0.5 pl-5">
-                              Next due: {formatDateDMY(schedule.nextDueDate)}
+                              Paused / excluded from forecast
                             </div>
+                          ) : (
+                            schedule.nextDueDate && (
+                              <div className="text-[10px] text-gray-400 mt-0.5 pl-5">
+                                Next due: {formatDateDMY(schedule.nextDueDate)}
+                              </div>
+                            )
                           )}
                         </td>
 
@@ -1430,6 +1442,10 @@ const Expenses: React.FC = () => {
                           {isAlreadyPosted ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
                               <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Posted
+                            </span>
+                          ) : !isTemplateActive ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-500 bg-gray-100 border border-gray-200 px-2.5 py-0.5 rounded-full">
+                              Inactive
                             </span>
                           ) : schedule.isDue ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
@@ -1448,19 +1464,19 @@ const Expenses: React.FC = () => {
                             <button
                               type="button"
                               role="switch"
-                              aria-checked={template.isActive}
+                              aria-checked={isTemplateActive}
                               onClick={() => handleToggleTemplateActive(template.id)}
-                              className={`relative inline-flex h-5 w-10 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-1 ${template.isActive ? 'bg-indigo-600' : 'bg-gray-300'
+                              className={`relative inline-flex h-5 w-10 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-1 ${isTemplateActive ? 'bg-indigo-600' : 'bg-gray-300'
                                 }`}
-                              title={template.isActive ? 'Active (click to deactivate)' : 'Inactive (click to activate)'}
+                              title={isTemplateActive ? 'Active (click to deactivate)' : 'Inactive (click to activate)'}
                             >
                               <span
-                                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${template.isActive ? 'translate-x-5' : 'translate-x-0'
+                                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${isTemplateActive ? 'translate-x-5' : 'translate-x-0'
                                   }`}
                               />
                             </button>
-                            <span className={`text-[10px] font-semibold w-12 text-left ${template.isActive ? 'text-indigo-600' : 'text-gray-400'}`}>
-                              {template.isActive ? 'Active' : 'Inactive'}
+                            <span className={`text-[10px] font-semibold w-12 text-left ${isTemplateActive ? 'text-indigo-600' : 'text-gray-400'}`}>
+                              {isTemplateActive ? 'Active' : 'Inactive'}
                             </span>
                           </div>
                         </td>
@@ -1475,6 +1491,13 @@ const Expenses: React.FC = () => {
                               >
                                 <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                                 <span>Posted</span>
+                              </span>
+                            ) : !isTemplateActive ? (
+                              <span
+                                className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-gray-100 text-gray-400 cursor-not-allowed"
+                                title="Activate this recurring expense to post"
+                              >
+                                <span>Paused</span>
                               </span>
                             ) : (
                               <button

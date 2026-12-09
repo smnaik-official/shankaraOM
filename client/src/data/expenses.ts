@@ -249,12 +249,24 @@ export const saveStoredExpenseCategories = (cats: string[]): void => {
   }
 };
 
+const dedupeById = <T extends { id?: string }>(items: T[]): T[] => {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (!item || typeof item !== 'object') return false;
+    if (!item.id) return true;
+    const key = String(item.id);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 export const getStoredExpenses = (): Expense[] => {
   try {
     const raw = localStorage.getItem(EXPENSES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? dedupeById(parsed) : [];
   } catch (e) {
     return [];
   }
@@ -262,8 +274,9 @@ export const getStoredExpenses = (): Expense[] => {
 
 export const saveStoredExpenses = (expenses: Expense[]) => {
   try {
-    localStorage.setItem(EXPENSES_STORAGE_KEY, JSON.stringify(expenses));
-    apiBatchSave('expenses', expenses).catch(console.warn);
+    const clean = dedupeById(expenses);
+    localStorage.setItem(EXPENSES_STORAGE_KEY, JSON.stringify(clean));
+    apiBatchSave('expenses', clean).catch(console.warn);
   } catch (e) {
     console.error('Failed to save expenses:', e);
   }
@@ -274,7 +287,7 @@ export const getStoredExpenseTemplates = (): RecurringTemplate[] => {
     const raw = localStorage.getItem(EXPENSE_TEMPLATES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? dedupeById(parsed) : [];
   } catch (e) {
     return [];
   }
@@ -282,8 +295,9 @@ export const getStoredExpenseTemplates = (): RecurringTemplate[] => {
 
 export const saveStoredExpenseTemplates = (templates: RecurringTemplate[]) => {
   try {
-    localStorage.setItem(EXPENSE_TEMPLATES_STORAGE_KEY, JSON.stringify(templates));
-    apiBatchSave('recurring_expense_templates', templates).catch(console.warn);
+    const clean = dedupeById(templates);
+    localStorage.setItem(EXPENSE_TEMPLATES_STORAGE_KEY, JSON.stringify(clean));
+    apiBatchSave('recurring_expense_templates', clean).catch(console.warn);
   } catch (e) {
     console.error('Failed to save recurring expense templates:', e);
   }

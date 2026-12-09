@@ -279,6 +279,39 @@ app.delete('/api/:collection/:id', requireDb, async (req, res) => {
   }
 });
 
+// Serialize batch writes per collection to prevent concurrent deleteMany/insertMany races
+const batchLocks = new Map();
+
+function withCollectionLock(collection, fn) {
+  const previous = batchLocks.get(collection) || Promise.resolve();
+  const next = previous.catch(() => {}).then(fn);
+  batchLocks.set(collection, next);
+  next.finally(() => {
+    if (batchLocks.get(collection) === next) {
+      batchLocks.delete(collection);
+    }
+  });
+  return next;
+}
+
+function dedupeCollectionItems(collection, items) {
+  const seen = new Set();
+  const result = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const rawId = item.id !== undefined && item.id !== null ? String(item.id) : null;
+    if (!rawId) {
+      result.push(item);
+      continue;
+    }
+    const key = collection === 'invoices' ? `${item.type || 'COMPANY'}:${rawId}` : rawId;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(item);
+  }
+  return result;
+}
+
 // Generic Collection: POST batch replace/sync
 app.post('/api/:collection/batch', requireDb, async (req, res) => {
   try {
@@ -289,13 +322,16 @@ app.post('/api/:collection/batch', requireDb, async (req, res) => {
       return res.status(400).json({ error: 'Expected an array of items' });
     }
 
-    const col = db.collection(collection);
-    await col.deleteMany({});
-    if (items.length > 0) {
-      await col.insertMany(items);
-    }
+    const dedupedItems = dedupeCollectionItems(collection, items);
+    await withCollectionLock(collection, async () => {
+      const col = db.collection(collection);
+      await col.deleteMany({});
+      if (dedupedItems.length > 0) {
+        await col.insertMany(dedupedItems);
+      }
+    });
 
-    res.json({ success: true, count: items.length });
+    res.json({ success: true, count: dedupedItems.length });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

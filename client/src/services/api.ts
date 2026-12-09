@@ -225,8 +225,17 @@ export async function initializeCloudSync(): Promise<void> {
       }
 
       if (Array.isArray(remoteItems)) {
+        // Deduplicate by id (or type:id for invoices) so accidental duplicate DB rows never inflate totals or break React keys
+        const seenKeys = new Set<string>();
+        const deduped = remoteItems.filter((item: any) => {
+          if (!item || typeof item !== 'object' || item.id === undefined || item.id === null) return true;
+          const k = collection === 'invoices' ? `${item.type || 'COMPANY'}:${String(item.id)}` : String(item.id);
+          if (seenKeys.has(k)) return false;
+          seenKeys.add(k);
+          return true;
+        });
         // MongoDB Atlas is the source of truth; preserve empty arrays so deleted items stay deleted
-        localStorage.setItem(key, JSON.stringify(remoteItems));
+        localStorage.setItem(key, JSON.stringify(deduped));
         const evt = COLLECTION_EVENTS[collection];
         if (evt) {
           window.dispatchEvent(new Event(evt));

@@ -99,11 +99,55 @@ const timeRangeOptions: TimeRangeConfig[] = [
 
 const CLIENT_SHARE_COLORS = ['#4f46e5', '#06b6d4', '#8b5cf6', '#f59e0b', '#64748b'];
 
+const DYNAMIC_CATEGORY_PALETTE = [
+  '#4f46e5',
+  '#06b6d4',
+  '#10b981',
+  '#f59e0b',
+  '#ec4899',
+  '#8b5cf6',
+  '#ef4444',
+  '#64748b',
+];
+
 const costCategoryColors: Record<string, string> = {
   Payroll: '#4f46e5',
+  Salary: '#4f46e5',
   'Ad Spends': '#ec4899',
   'Software & IT': '#06b6d4',
+  Software: '#06b6d4',
   'Office & Operations': '#f59e0b',
+  Office: '#10b981',
+  GST: '#f59e0b',
+  'Statutory Compliance': '#8b5cf6',
+  'Accounting and CA Fees': '#6366f1',
+  'Freelancer Charges': '#ec4899',
+};
+
+const isPayrollCategory = (cat?: string) => {
+  const c = (cat || '').trim().toLowerCase();
+  return c === 'payroll' || c === 'salary' || c === 'salaries' || c === 'wages';
+};
+
+const isSoftwareCategory = (cat?: string) => {
+  const c = (cat || '').trim().toLowerCase();
+  return c === 'it' || c === 'software' || c.includes('saas') || c.includes('cloud');
+};
+
+const isMarketingCategory = (cat?: string) => {
+  const c = (cat || '').trim().toLowerCase();
+  return c === 'marketing' || c.includes('ad spend') || c.includes('freelancer');
+};
+
+const isVariableCostCategory = (cat?: string) => {
+  const c = (cat || '').trim().toLowerCase();
+  return (
+    c === 'ad spends' ||
+    c === 'marketing' ||
+    c.includes('freelancer') ||
+    c.includes('travel') ||
+    c.includes('meals')
+  );
 };
 
 const formatCurrency = (val: number) => {
@@ -267,22 +311,27 @@ const Reports: React.FC = () => {
         .filter((inv) => inv.status !== 'Cancelled' && (inv.date || '').startsWith(ym))
         .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
 
-      const monthExps = expenses.filter((exp) => (exp.date || '').startsWith(ym));
+      const monthExps = expenses.filter((exp) => (exp.date || '').trim().startsWith(ym));
       const payroll = monthExps
-        .filter((e) => e.category === 'Payroll')
+        .filter((e) => isPayrollCategory(e.category))
         .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
       const software = monthExps
-        .filter((e) => e.category === 'IT')
+        .filter((e) => isSoftwareCategory(e.category))
         .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
       const marketingExp = monthExps
-        .filter((e) => e.category === 'Marketing')
+        .filter((e) => isMarketingCategory(e.category))
         .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
       const adSpendLedger = adLedger
-        .filter((ad) => ad.type === 'Spend' && (ad.date || '').startsWith(ym))
+        .filter((ad) => ad.type === 'Spend' && (ad.date || '').trim().startsWith(ym))
         .reduce((sum, ad) => sum + (Number(ad.amount) || 0), 0);
       const adSpend = marketingExp + adSpendLedger;
       const office = monthExps
-        .filter((e) => e.category !== 'Payroll' && e.category !== 'IT' && e.category !== 'Marketing')
+        .filter(
+          (e) =>
+            !isPayrollCategory(e.category) &&
+            !isSoftwareCategory(e.category) &&
+            !isMarketingCategory(e.category)
+        )
         .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
 
       buckets.push({
@@ -434,11 +483,42 @@ const Reports: React.FC = () => {
         ? Number((((latest.expenses - prev.expenses) / prev.expenses) * 100).toFixed(1))
         : 0;
 
-    // Breakdown for expenses
-    const totalPayroll = displayData.reduce((acc, curr) => acc + curr.payroll, 0);
-    const totalAdSpend = displayData.reduce((acc, curr) => acc + curr.adSpend, 0);
-    const totalSoftware = displayData.reduce((acc, curr) => acc + curr.software, 0);
-    const totalOffice = displayData.reduce((acc, curr) => acc + curr.office, 0);
+    // Actual dynamic expense category breakdown across months in displayData
+    const activeMonthSet = new Set(displayData.map((d) => d.ym));
+    const categorySums = new Map<string, number>();
+
+    expenses.forEach((exp) => {
+      const ym = (exp.date || '').trim().slice(0, 7);
+      if (!activeMonthSet.has(ym)) return;
+      const catName = (exp.category || 'Other').trim() || 'Other';
+      categorySums.set(catName, (categorySums.get(catName) || 0) + (Number(exp.amount) || 0));
+    });
+
+    const periodAdSpend = adLedger
+      .filter((ad) => ad.type === 'Spend' && activeMonthSet.has((ad.date || '').trim().slice(0, 7)))
+      .reduce((sum, ad) => sum + (Number(ad.amount) || 0), 0);
+    if (periodAdSpend > 0) {
+      categorySums.set('Ad Spends', (categorySums.get('Ad Spends') || 0) + periodAdSpend);
+    }
+
+    const sortedCategories = Array.from(categorySums.entries()).sort((a, b) => b[1] - a[1]);
+    const costBreakdown =
+      sortedCategories.length > 0
+        ? sortedCategories.map(([name, value]) => ({
+            name,
+            value,
+            percent: totalExpenses > 0 ? ((value / totalExpenses) * 100).toFixed(1) : '0',
+          }))
+        : [
+            { name: 'Salary & Payroll', value: 0, percent: '0' },
+            { name: 'Software', value: 0, percent: '0' },
+            { name: 'Office & Operations', value: 0, percent: '0' },
+          ];
+
+    const variableCostsTotal = costBreakdown
+      .filter((c) => isVariableCostCategory(c.name))
+      .reduce((sum, c) => sum + c.value, 0);
+    const fixedOverheadTotal = Math.max(0, totalExpenses - variableCostsTotal);
 
     return {
       totalIncome,
@@ -450,14 +530,11 @@ const Reports: React.FC = () => {
       overallEfficiency,
       latestIncomeGrowth,
       latestExpenseGrowth,
-      costBreakdown: [
-        { name: 'Payroll', value: totalPayroll, percent: totalExpenses > 0 ? ((totalPayroll / totalExpenses) * 100).toFixed(1) : '0' },
-        { name: 'Ad Spends', value: totalAdSpend, percent: totalExpenses > 0 ? ((totalAdSpend / totalExpenses) * 100).toFixed(1) : '0' },
-        { name: 'Software & IT', value: totalSoftware, percent: totalExpenses > 0 ? ((totalSoftware / totalExpenses) * 100).toFixed(1) : '0' },
-        { name: 'Office & Operations', value: totalOffice, percent: totalExpenses > 0 ? ((totalOffice / totalExpenses) * 100).toFixed(1) : '0' },
-      ],
+      fixedOverheadTotal,
+      variableCostsTotal,
+      costBreakdown,
     };
-  }, [displayData]);
+  }, [displayData, expenses, adLedger]);
 
   // Quarterly summary
   const quarterlyData = useMemo(() => {
@@ -1187,8 +1264,11 @@ const Reports: React.FC = () => {
                     paddingAngle={4}
                     dataKey="value"
                   >
-                    {aggregates.costBreakdown.map((item) => (
-                      <Cell key={item.name} fill={costCategoryColors[item.name] || '#94a3b8'} />
+                    {aggregates.costBreakdown.map((item, idx) => (
+                      <Cell
+                        key={item.name}
+                        fill={costCategoryColors[item.name] || DYNAMIC_CATEGORY_PALETTE[idx % DYNAMIC_CATEGORY_PALETTE.length]}
+                      />
                     ))}
                   </Pie>
                   <Tooltip formatter={(value) => formatCurrency(Number(value))} />
@@ -1197,12 +1277,15 @@ const Reports: React.FC = () => {
             </div>
 
             <div className="mt-2 space-y-2 text-xs">
-              {aggregates.costBreakdown.map((item) => (
+              {aggregates.costBreakdown.map((item, idx) => (
                 <div key={item.name} className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span
                       className="w-2.5 h-2.5 rounded-full"
-                      style={{ backgroundColor: costCategoryColors[item.name] || '#94a3b8' }}
+                      style={{
+                        backgroundColor:
+                          costCategoryColors[item.name] || DYNAMIC_CATEGORY_PALETTE[idx % DYNAMIC_CATEGORY_PALETTE.length],
+                      }}
                     ></span>
                     <span className="text-gray-600">{item.name}</span>
                   </div>
@@ -1222,29 +1305,21 @@ const Reports: React.FC = () => {
                 Cost Structure & Burn Rate Analysis
               </h3>
               <p className="text-xs text-gray-500 mb-5">
-                Evaluation of fixed operational commitments versus flexible marketing ad spends.
+                Evaluation of fixed operational commitments versus flexible freelancer & marketing costs.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
                 <div className="p-4 rounded-xl border border-indigo-100 bg-indigo-50/50">
                   <span className="text-xs font-semibold uppercase tracking-wider text-indigo-700">Fixed Overhead</span>
                   <h4 className="text-xl font-heading font-bold text-gray-900 mt-1">
-                    {formatCurrency(
-                      (aggregates.costBreakdown.find((c) => c.name === 'Payroll')?.value || 0) +
-                      (aggregates.costBreakdown.find((c) => c.name === 'Office & Operations')?.value || 0)
-                    )}
+                    {formatCurrency(aggregates.fixedOverheadTotal)}
                   </h4>
                   <p className="text-xs text-gray-500 mt-1">
-                    Payroll, Office leases, utilities, and core software subscriptions.
+                    Salaries, software subscriptions, compliance, GST, CA & office overheads.
                   </p>
                   <div className="mt-3 text-xs font-medium text-indigo-900 bg-white/80 px-2.5 py-1 rounded inline-block">
                     {aggregates.totalExpenses > 0
-                      ? `${Math.round(
-                          (((aggregates.costBreakdown.find((c) => c.name === 'Payroll')?.value || 0) +
-                            (aggregates.costBreakdown.find((c) => c.name === 'Office & Operations')?.value || 0)) /
-                            aggregates.totalExpenses) *
-                            100
-                        )}% of total expenditure`
+                      ? `${Math.round((aggregates.fixedOverheadTotal / aggregates.totalExpenses) * 100)}% of total expenditure`
                       : '0% of total expenditure'}
                   </div>
                 </div>
@@ -1252,18 +1327,14 @@ const Reports: React.FC = () => {
                 <div className="p-4 rounded-xl border border-pink-100 bg-pink-50/50">
                   <span className="text-xs font-semibold uppercase tracking-wider text-pink-700">Variable Costs</span>
                   <h4 className="text-xl font-heading font-bold text-gray-900 mt-1">
-                    {formatCurrency(aggregates.costBreakdown.find((c) => c.name === 'Ad Spends')?.value || 0)}
+                    {formatCurrency(aggregates.variableCostsTotal)}
                   </h4>
                   <p className="text-xs text-gray-500 mt-1">
-                    Direct Client Ad Spends (Google/Meta) and project-linked expenses.
+                    Freelancer charges, direct client ad spends, and project-linked expenses.
                   </p>
                   <div className="mt-3 text-xs font-medium text-pink-900 bg-white/80 px-2.5 py-1 rounded inline-block">
                     {aggregates.totalExpenses > 0
-                      ? `${Math.round(
-                          ((aggregates.costBreakdown.find((c) => c.name === 'Ad Spends')?.value || 0) /
-                            aggregates.totalExpenses) *
-                            100
-                        )}% scaling with client demand`
+                      ? `${Math.round((aggregates.variableCostsTotal / aggregates.totalExpenses) * 100)}% scaling with client demand`
                       : '0% of total expenditure'}
                   </div>
                 </div>
