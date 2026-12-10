@@ -1,4 +1,10 @@
-import { getStoredInvoices, getStoredRecurringTemplates, getInvoiceBalance } from './invoices';
+import {
+  getStoredInvoices,
+  getStoredRecurringTemplates,
+  getStoredCreditNotes,
+  getInvoiceBalance,
+  isUnpaidInvoice,
+} from './invoices';
 import { getStoredExpenses, getStoredExpenseTemplates } from './expenses';
 import { getStoredProposals } from './proposals';
 import { getStoredSubscriptions, CURRENCY_SYMBOLS, getDaysUntilRenewal } from './subscriptions';
@@ -157,11 +163,12 @@ export const getActiveNotifications = (targetMonth: string = getYearMonthStr()):
   // 3. PAYMENTS DUE TO BE PAID
   // ==========================================
   // 3a. Client receivables awaiting collection / payment
+  const creditNotes = getStoredCreditNotes();
   invoices
-    .filter((inv) => inv.status === 'Pending' || inv.status === 'Partially Paid')
+    .filter(isUnpaidInvoice)
     .forEach((inv) => {
       const notifId = `notif-pay-inv-${inv.type}-${inv.id}`;
-      const balance = getInvoiceBalance(inv);
+      const balance = getInvoiceBalance(inv, creditNotes);
       const isPartial = inv.status === 'Partially Paid';
       const billedFmt = formatDateDMY(inv.date);
       notifications.push({

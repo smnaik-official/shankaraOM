@@ -318,12 +318,46 @@ export const saveStoredRecurringTemplates = (templates: RecurringInvoiceTemplate
 };
 
 /**
+ * Returns true if an invoice is awaiting full or partial payment.
+ */
+export const isUnpaidInvoice = (inv: Invoice): boolean =>
+  inv.status === 'Pending' || inv.status === 'Overdue' || inv.status === 'Partially Paid';
+
+/**
+ * Compares two invoice or credit note IDs chronologically by financial year and sequence number
+ * (e.g. '0036/2026-27' or 'CN-0001/2026-27'), falling back to natural string comparison.
+ */
+export const compareInvoiceNumbers = (aId: string = '', bId: string = ''): number => {
+  const parseId = (raw: string): { fyStart: number; seq: number } | null => {
+    const match = raw.trim().match(/^(?:[A-Za-z]+-)?(\d+)\/(\d{4})(?:-\d{2,4})?$/);
+    if (!match) return null;
+    const seq = parseInt(match[1], 10);
+    const fyStart = parseInt(match[2], 10);
+    if (Number.isNaN(seq) || Number.isNaN(fyStart)) return null;
+    return { fyStart, seq };
+  };
+
+  const parsedA = parseId(aId);
+  const parsedB = parseId(bId);
+  if (parsedA && parsedB) {
+    if (parsedA.fyStart !== parsedB.fyStart) {
+      return parsedA.fyStart - parsedB.fyStart;
+    }
+    if (parsedA.seq !== parsedB.seq) {
+      return parsedA.seq - parsedB.seq;
+    }
+  }
+
+  return aId.localeCompare(bId, undefined, { numeric: true, sensitivity: 'base' });
+};
+
+/**
  * Returns the effective collected amount for an invoice (supports Paid and Partially Paid).
  */
 export const getInvoicePaidAmount = (inv: Invoice): number => {
   const total = Number(inv.amount) || 0;
   if (inv.status === 'Paid') {
-    return inv.paidAmount !== undefined ? Math.min(total, Math.max(0, Number(inv.paidAmount) || 0)) : total;
+    return total;
   }
   if (inv.status === 'Partially Paid') {
     return Math.min(total, Math.max(0, Number(inv.paidAmount) || 0));
@@ -332,14 +366,24 @@ export const getInvoicePaidAmount = (inv: Invoice): number => {
 };
 
 /**
- * Returns remaining receivable balance for an unpaid/partially-paid invoice.
+ * Returns remaining receivable balance for an unpaid/partially-paid invoice,
+ * net of any issued Credit Notes linked to the invoice.
  */
-export const getInvoiceBalance = (inv: Invoice): number => {
-  if (inv.status === 'Cancelled' || inv.status === 'Hold' || inv.status === 'Paid') {
+export const getInvoiceBalance = (inv: Invoice, creditNotes: CreditNote[] = []): number => {
+  if (
+    inv.status === 'Cancelled' ||
+    inv.status === 'Hold' ||
+    inv.status === 'Paid' ||
+    inv.status === 'Draft'
+  ) {
     return 0;
   }
   const total = Number(inv.amount) || 0;
-  return Math.max(0, total - getInvoicePaidAmount(inv));
+  const invType = inv.type || 'COMPANY';
+  const creditedAmount = creditNotes
+    .filter((cn) => cn.originalInvoiceId === inv.id && (cn.type || 'COMPANY') === invType)
+    .reduce((sum, cn) => sum + (Number(cn.amount) || 0), 0);
+  return Math.max(0, total - creditedAmount - getInvoicePaidAmount(inv));
 };
 
 /**

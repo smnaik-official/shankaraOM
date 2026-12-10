@@ -22,6 +22,9 @@ import {
   FileMinus,
   Clock,
   IndianRupee,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import { PDFDownloadLink } from '@react-pdf/renderer';
 import { InvoicePDF } from './InvoicePDF';
@@ -50,6 +53,8 @@ import {
   generateFullCreditNoteData,
   getInvoicePaidAmount,
   getInvoiceBalance,
+  compareInvoiceNumbers,
+  isUnpaidInvoice,
 } from '../data/invoices';
 
 const REASON_PRESETS = [
@@ -70,9 +75,21 @@ const InvoiceList: React.FC = () => {
   );
   const [creditNotes, setCreditNotes] = useState<CreditNote[]>(() => getStoredCreditNotes());
 
-  // Filters for ledger
+  // Filters & sorting for ledger
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'All' | 'Paid' | 'Partially Paid' | 'Pending' | 'Hold' | 'Cancelled'>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Unpaid' | 'Paid' | 'Partially Paid' | 'Pending' | 'Hold' | 'Cancelled'>('All');
+  const [sortConfig, setSortConfig] = useState<{
+    field: 'date' | 'id';
+    direction: 'asc' | 'desc';
+  }>({ field: 'date', direction: 'desc' });
+
+  const handleSort = (field: 'date' | 'id') => {
+    setSortConfig((prev) =>
+      prev.field === field
+        ? { field, direction: prev.direction === 'desc' ? 'asc' : 'desc' }
+        : { field, direction: 'desc' }
+    );
+  };
 
   // Synchronize active tab and status filter from URL parameters (e.g. from alerts / notifications)
   useEffect(() => {
@@ -89,7 +106,7 @@ const InvoiceList: React.FC = () => {
     }
 
     const statusParam = searchParams.get('status');
-    if (statusParam && ['All', 'Paid', 'Partially Paid', 'Pending', 'Hold', 'Cancelled'].includes(statusParam)) {
+    if (statusParam && ['All', 'Unpaid', 'Paid', 'Partially Paid', 'Pending', 'Hold', 'Cancelled'].includes(statusParam)) {
       setStatusFilter(statusParam as any);
     }
   }, [searchParams]);
@@ -134,16 +151,23 @@ const InvoiceList: React.FC = () => {
       ? invoices.filter((inv) => inv.status !== 'Cancelled')
       : invoices.filter((inv) => inv.status !== 'Cancelled' && inv.date.startsWith(selectedMonth));
 
-    const companyInvoices = filteredInvs.filter((inv) => inv.type === 'COMPANY');
+    const companyInvoices = filteredInvs.filter((inv) => (inv.type || 'COMPANY') === 'COMPANY');
     const personalInvoices = filteredInvs.filter((inv) => inv.type === 'PERSONAL');
 
-    const companyTotal = companyInvoices.reduce((sum, inv) => sum + inv.amount, 0);
-    const personalTotal = personalInvoices.reduce((sum, inv) => sum + inv.amount, 0);
+    const companyTotal = companyInvoices.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+    const personalTotal = personalInvoices.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
 
-    const pendingInvoices = filteredInvs.filter(
-      (inv) => inv.status === 'Pending' || inv.status === 'Overdue' || inv.status === 'Partially Paid'
+    const pendingInvoices = filteredInvs.filter(isUnpaidInvoice);
+    const pendingTotal = pendingInvoices.reduce(
+      (sum, inv) => sum + getInvoiceBalance(inv, creditNotes),
+      0
     );
-    const pendingTotal = pendingInvoices.reduce((sum, inv) => sum + getInvoiceBalance(inv), 0);
+    const companyPendingTotal = pendingInvoices
+      .filter((inv) => (inv.type || 'COMPANY') === 'COMPANY')
+      .reduce((sum, inv) => sum + getInvoiceBalance(inv, creditNotes), 0);
+    const personalPendingTotal = pendingInvoices
+      .filter((inv) => inv.type === 'PERSONAL')
+      .reduce((sum, inv) => sum + getInvoiceBalance(inv, creditNotes), 0);
 
     // Active recurring retainers volume
     const activeTemplates = recurringTemplates.filter((t) => t.isActive);
@@ -155,11 +179,13 @@ const InvoiceList: React.FC = () => {
       personalTotal,
       personalCount: personalInvoices.length,
       pendingTotal,
+      companyPendingTotal,
+      personalPendingTotal,
       pendingCount: pendingInvoices.length,
       monthlyRetainerVolume,
       activeRetainerCount: activeTemplates.length,
     };
-  }, [invoices, recurringTemplates, selectedMonth]);
+  }, [invoices, recurringTemplates, creditNotes, selectedMonth]);
 
   // Modal for Recording Partial / Full Payment
   const [paymentModalInvoice, setPaymentModalInvoice] = useState<Invoice | null>(null);
@@ -406,7 +432,7 @@ const InvoiceList: React.FC = () => {
 
   // Open Record Payment / Partial Payment modal
   const handleOpenPaymentModal = (inv: Invoice) => {
-    const balance = getInvoiceBalance(inv);
+    const balance = getInvoiceBalance(inv, creditNotes);
     setPaymentModalInvoice(inv);
     setPaymentReceivedInput(balance > 0 ? String(balance) : '');
     setPaymentDateInput(new Date().toISOString().slice(0, 10));
@@ -934,23 +960,45 @@ const InvoiceList: React.FC = () => {
     }
   };
 
-  // Filtered invoices in ledger (split by Company vs Personal tab)
+  // Filtered & sorted invoices in ledger (split by Company vs Personal tab)
   const filteredInvoices = useMemo(() => {
     const targetType = activeTab === 'personal' ? 'PERSONAL' : 'COMPANY';
-    return invoices.filter((inv) => {
-      if ((inv.type || 'COMPANY') !== targetType) return false;
-      if (selectedMonth !== 'ALL' && !inv.date.startsWith(selectedMonth)) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchId = inv.id.toLowerCase().includes(q);
-        const matchClient = inv.client.toLowerCase().includes(q);
-        const matchDate = inv.date.includes(q) || formatDateDMY(inv.date).toLowerCase().includes(q);
-        if (!matchId && !matchClient && !matchDate) return false;
-      }
-      if (statusFilter !== 'All' && inv.status !== statusFilter) return false;
-      return true;
-    });
-  }, [invoices, activeTab, selectedMonth, searchQuery, statusFilter]);
+    const parseTimestamp = (dateStr: string) => {
+      if (!dateStr) return 0;
+      const t = Date.parse(dateStr);
+      return Number.isNaN(t) ? 0 : t;
+    };
+
+    return invoices
+      .filter((inv) => {
+        if ((inv.type || 'COMPANY') !== targetType) return false;
+        if (selectedMonth !== 'ALL' && !inv.date.startsWith(selectedMonth)) return false;
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase();
+          const matchId = inv.id.toLowerCase().includes(q);
+          const matchClient = inv.client.toLowerCase().includes(q);
+          const matchDate = inv.date.includes(q) || formatDateDMY(inv.date).toLowerCase().includes(q);
+          if (!matchId && !matchClient && !matchDate) return false;
+        }
+        if (statusFilter === 'Unpaid') {
+          if (!isUnpaidInvoice(inv)) return false;
+        } else if (statusFilter !== 'All' && inv.status !== statusFilter) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const multiplier = sortConfig.direction === 'asc' ? 1 : -1;
+        if (sortConfig.field === 'id') {
+          const idDiff = compareInvoiceNumbers(a.id, b.id);
+          if (idDiff !== 0) return idDiff * multiplier;
+          return (parseTimestamp(a.date) - parseTimestamp(b.date)) * multiplier;
+        }
+        const dateDiff = parseTimestamp(a.date) - parseTimestamp(b.date);
+        if (dateDiff !== 0) return dateDiff * multiplier;
+        return compareInvoiceNumbers(a.id, b.id) * multiplier;
+      });
+  }, [invoices, activeTab, selectedMonth, searchQuery, statusFilter, sortConfig]);
 
   const companyInvoiceCount = useMemo(
     () => invoices.filter((inv) => (inv.type || 'COMPANY') === 'COMPANY').length,
@@ -961,25 +1009,37 @@ const InvoiceList: React.FC = () => {
     [invoices]
   );
 
-  // Filtered credit notes
+  // Filtered credit notes (latest first by default)
   const filteredCreditNotes = useMemo(() => {
-    return creditNotes.filter((cn) => {
-      if (selectedMonth !== 'ALL' && !cn.date.startsWith(selectedMonth)) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        return (
-          cn.id.toLowerCase().includes(q) ||
-          cn.originalInvoiceId.toLowerCase().includes(q) ||
-          cn.client.toLowerCase().includes(q) ||
-          cn.reason.toLowerCase().includes(q) ||
-          cn.date.includes(q) ||
-          formatDateDMY(cn.date).includes(q) ||
-          cn.originalInvoiceDate.includes(q) ||
-          formatDateDMY(cn.originalInvoiceDate).includes(q)
-        );
-      }
-      return true;
-    });
+    const parseTimestamp = (dateStr: string) => {
+      if (!dateStr) return 0;
+      const t = Date.parse(dateStr);
+      return Number.isNaN(t) ? 0 : t;
+    };
+
+    return creditNotes
+      .filter((cn) => {
+        if (selectedMonth !== 'ALL' && !cn.date.startsWith(selectedMonth)) return false;
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase();
+          return (
+            cn.id.toLowerCase().includes(q) ||
+            cn.originalInvoiceId.toLowerCase().includes(q) ||
+            cn.client.toLowerCase().includes(q) ||
+            cn.reason.toLowerCase().includes(q) ||
+            cn.date.includes(q) ||
+            formatDateDMY(cn.date).includes(q) ||
+            cn.originalInvoiceDate.includes(q) ||
+            formatDateDMY(cn.originalInvoiceDate).includes(q)
+          );
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const dateDiff = parseTimestamp(b.date) - parseTimestamp(a.date);
+        if (dateDiff !== 0) return dateDiff;
+        return compareInvoiceNumbers(b.id, a.id);
+      });
   }, [creditNotes, selectedMonth, searchQuery]);
 
   return (
@@ -1125,16 +1185,18 @@ const InvoiceList: React.FC = () => {
                   if (activeTab !== 'company' && activeTab !== 'personal') {
                     setActiveTab('company');
                   }
-                  setStatusFilter('Pending');
+                  setStatusFilter('Unpaid');
                 }}
                 className="font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-full transition-colors flex items-center gap-1"
-                title="Filter ledger by Pending invoices"
+                title="Filter ledger by Unpaid & Partially Paid invoices"
               >
                 <Clock className="w-3 h-3" />
                 {summaryMetrics.pendingCount} Awaiting Payment
               </button>
-              <span className="text-gray-400">
-                {summaryMetrics.pendingCount === 0 ? 'All Settled' : 'Unpaid'}
+              <span className="text-gray-400 text-right">
+                {summaryMetrics.pendingCount === 0
+                  ? 'All Settled'
+                  : `Co: ₹${summaryMetrics.companyPendingTotal.toLocaleString()} • Per: ₹${summaryMetrics.personalPendingTotal.toLocaleString()}`}
               </span>
             </div>
           </div>
@@ -1296,7 +1358,7 @@ const InvoiceList: React.FC = () => {
                 <span>Status:</span>
               </div>
               <div className="flex flex-wrap items-center gap-1 bg-gray-100 p-1 rounded-lg text-xs">
-                {(['All', 'Paid', 'Partially Paid', 'Pending', 'Hold', 'Cancelled'] as const).map((s) => (
+                {(['All', 'Unpaid', 'Paid', 'Partially Paid', 'Pending', 'Hold', 'Cancelled'] as const).map((s) => (
                   <button
                     key={s}
                     onClick={() => setStatusFilter(s)}
@@ -1332,8 +1394,70 @@ const InvoiceList: React.FC = () => {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-gray-50/90 border-b border-gray-200 text-xs font-heading font-semibold text-gray-600 uppercase tracking-wider">
-                    <th className="py-3.5 px-4 whitespace-nowrap">Invoice Number</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Date</th>
+                    <th
+                      className="py-3.5 px-4 whitespace-nowrap"
+                      aria-sort={
+                        sortConfig.field === 'id'
+                          ? sortConfig.direction === 'asc'
+                            ? 'ascending'
+                            : 'descending'
+                          : 'none'
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort('id')}
+                        className={`inline-flex items-center gap-1.5 uppercase tracking-wider font-semibold transition-colors cursor-pointer ${
+                          sortConfig.field === 'id' ? 'text-indigo-700' : 'text-gray-600 hover:text-gray-900'
+                        }`}
+                        title={`Sort by Invoice Number (${
+                          sortConfig.field === 'id' && sortConfig.direction === 'desc' ? 'Oldest First' : 'Latest First'
+                        })`}
+                      >
+                        <span>Invoice Number</span>
+                        {sortConfig.field === 'id' ? (
+                          sortConfig.direction === 'asc' ? (
+                            <ArrowUp className="w-3.5 h-3.5 text-indigo-600" />
+                          ) : (
+                            <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" />
+                        )}
+                      </button>
+                    </th>
+                    <th
+                      className="py-3.5 px-4 whitespace-nowrap"
+                      aria-sort={
+                        sortConfig.field === 'date'
+                          ? sortConfig.direction === 'asc'
+                            ? 'ascending'
+                            : 'descending'
+                          : 'none'
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort('date')}
+                        className={`inline-flex items-center gap-1.5 uppercase tracking-wider font-semibold transition-colors cursor-pointer ${
+                          sortConfig.field === 'date' ? 'text-indigo-700' : 'text-gray-600 hover:text-gray-900'
+                        }`}
+                        title={`Sort by Date (${
+                          sortConfig.field === 'date' && sortConfig.direction === 'desc' ? 'Oldest First' : 'Latest First'
+                        })`}
+                      >
+                        <span>Date</span>
+                        {sortConfig.field === 'date' ? (
+                          sortConfig.direction === 'asc' ? (
+                            <ArrowUp className="w-3.5 h-3.5 text-indigo-600" />
+                          ) : (
+                            <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" />
+                        )}
+                      </button>
+                    </th>
                     <th className="py-3.5 px-4">Client Name</th>
                     <th className="py-3.5 px-4 whitespace-nowrap">Amount</th>
                     <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
@@ -1343,7 +1467,7 @@ const InvoiceList: React.FC = () => {
                 <tbody className="divide-y divide-gray-100 text-sm">
                   {filteredInvoices.map((inv) => {
                     const paidAmt = getInvoicePaidAmount(inv);
-                    const balanceAmt = getInvoiceBalance(inv);
+                    const balanceAmt = getInvoiceBalance(inv, creditNotes);
 
                     return (
                     <tr key={`${inv.type}-${inv.id}`} className="hover:bg-indigo-50/20 transition-colors">
@@ -3151,7 +3275,7 @@ const InvoiceList: React.FC = () => {
                 <div>
                   <span className="text-[10px] text-amber-600 uppercase font-semibold block">Balance Due</span>
                   <span className="font-bold text-sm text-amber-700">
-                    ₹{getInvoiceBalance(paymentModalInvoice).toLocaleString()}
+                    ₹{getInvoiceBalance(paymentModalInvoice, creditNotes).toLocaleString()}
                   </span>
                 </div>
               </div>
@@ -3181,7 +3305,7 @@ const InvoiceList: React.FC = () => {
                     </strong>{' '}
                     • New Balance:{' '}
                     <strong className="text-indigo-700">
-                      ₹{Math.max(0, getInvoiceBalance(paymentModalInvoice) - Number(paymentReceivedInput)).toLocaleString()}
+                      ₹{Math.max(0, getInvoiceBalance(paymentModalInvoice, creditNotes) - Number(paymentReceivedInput)).toLocaleString()}
                     </strong>
                   </p>
                 )}

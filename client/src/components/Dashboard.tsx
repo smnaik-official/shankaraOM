@@ -30,6 +30,7 @@ import {
   getStoredCreditNotes,
   getInvoicePaidAmount,
   getInvoiceBalance,
+  isUnpaidInvoice,
 } from '../data/invoices';
 import { getStoredExpenses } from '../data/expenses';
 import { getStoredClients } from './ClientList';
@@ -123,29 +124,29 @@ const Dashboard: React.FC = () => {
   // Outstanding Receivables (Pending / Overdue / Partially Paid remaining balances)
   const totalPendingReceivables = useMemo(() => {
     return invoices
-      .filter((inv) => inv.status === 'Pending' || inv.status === 'Overdue' || inv.status === 'Partially Paid')
-      .reduce((sum, inv) => sum + getInvoiceBalance(inv), 0);
-  }, [invoices]);
+      .filter(isUnpaidInvoice)
+      .reduce((sum, inv) => sum + getInvoiceBalance(inv, creditNotes), 0);
+  }, [invoices, creditNotes]);
 
   const pendingCount = useMemo(() => {
-    return invoices.filter((inv) => inv.status === 'Pending' || inv.status === 'Overdue' || inv.status === 'Partially Paid').length;
+    return invoices.filter(isUnpaidInvoice).length;
   }, [invoices]);
 
   const activeClientsCount = useMemo(() => {
     return clients.filter((c) => c.isActive !== false).length;
   }, [clients]);
 
-  // Billing Entity Split (Company vs Personal)
+  // Billing Entity Split (Company vs Personal, excluding Cancelled)
   const companyInvoiceTotal = useMemo(() => {
     return invoices
-      .filter((inv) => inv.type === 'COMPANY')
-      .reduce((sum, inv) => sum + inv.amount, 0);
+      .filter((inv) => inv.status !== 'Cancelled' && (inv.type || 'COMPANY') === 'COMPANY')
+      .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
   }, [invoices]);
 
   const personalInvoiceTotal = useMemo(() => {
     return invoices
-      .filter((inv) => inv.type === 'PERSONAL')
-      .reduce((sum, inv) => sum + inv.amount, 0);
+      .filter((inv) => inv.status !== 'Cancelled' && inv.type === 'PERSONAL')
+      .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
   }, [invoices]);
 
   const totalAllInvoices = companyInvoiceTotal + personalInvoiceTotal;
@@ -266,9 +267,9 @@ const Dashboard: React.FC = () => {
             </div>
             <div className="flex items-center gap-1.5 mt-1.5">
               <Link
-                to="/invoices?tab=ledger&status=Pending"
+                to="/invoices?tab=company&status=Unpaid"
                 className="text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-100 px-2 py-0.5 rounded-full transition-colors"
-                title="View Pending Invoices"
+                title="View Unpaid & Partially Paid Invoices"
               >
                 {pendingCount} Pending Invoices
               </Link>
