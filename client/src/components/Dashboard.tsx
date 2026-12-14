@@ -31,11 +31,14 @@ import {
   getInvoicePaidAmount,
   getInvoiceBalance,
   isUnpaidInvoice,
+  compareInvoiceNumbers,
 } from '../data/invoices';
 import { getStoredExpenses } from '../data/expenses';
+import { getStoredAdLedger } from './AdLedger';
 import { getStoredClients } from './ClientList';
 import { getStoredProposals, calculatePipelineMetrics } from '../data/proposals';
 import { formatDateDMY } from '../utils/date';
+import { syncIfStale } from '../services/api';
 
 const CustomChartTooltip = ({ active, payload, label }: any) => {
   if (active && payload && payload.length) {
@@ -71,6 +74,7 @@ const Dashboard: React.FC = () => {
   const [clients, setClients] = useState(() => getStoredClients());
   const [creditNotes, setCreditNotes] = useState(() => getStoredCreditNotes());
   const [expenses, setExpenses] = useState(() => getStoredExpenses());
+  const [adLedger, setAdLedger] = useState(() => getStoredAdLedger());
   const [proposals, setProposals] = useState(() => getStoredProposals());
 
   useEffect(() => {
@@ -80,7 +84,14 @@ const Dashboard: React.FC = () => {
       setClients(getStoredClients());
       setCreditNotes(getStoredCreditNotes());
       setExpenses(getStoredExpenses());
+      setAdLedger(getStoredAdLedger());
       setProposals(getStoredProposals());
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refresh();
+        syncIfStale().catch(() => {});
+      }
     };
     const events = [
       'invoices_updated',
@@ -88,23 +99,37 @@ const Dashboard: React.FC = () => {
       'clients_updated',
       'credit_notes_updated',
       'expenses_updated',
+      'ad_ledger_updated',
       'proposals-changed',
+      'cloud_sync_complete',
       'storage',
     ];
     events.forEach((ev) => window.addEventListener(ev, refresh));
-    return () => events.forEach((ev) => window.removeEventListener(ev, refresh));
+    document.addEventListener('visibilitychange', handleVisibility);
+    refresh();
+    syncIfStale().catch(() => {});
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, refresh));
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   const currentYm = new Date().toISOString().slice(0, 7);
 
-  // Total Expenses for Current Month
+  // Total Expenses for Current Month (including Ad Ledger spends)
   const currentMonthExpenses = useMemo(() => {
-    return expenses.filter((e) => (e.date || '').startsWith(currentYm));
+    return expenses.filter((e) => (e.date || '').trim().startsWith(currentYm));
   }, [expenses, currentYm]);
 
+  const currentMonthAdSpend = useMemo(() => {
+    return adLedger
+      .filter((ad) => ad.type === 'Spend' && (ad.date || '').trim().startsWith(currentYm))
+      .reduce((sum, ad) => sum + (Number(ad.amount) || 0), 0);
+  }, [adLedger, currentYm]);
+
   const totalExpenseThisMonth = useMemo(() => {
-    return currentMonthExpenses.reduce((sum, e) => sum + e.amount, 0);
-  }, [currentMonthExpenses]);
+    return currentMonthExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0) + currentMonthAdSpend;
+  }, [currentMonthExpenses, currentMonthAdSpend]);
 
   // Total collected (Paid + Partially Paid invoices)
   const totalPaidRevenue = useMemo(() => {
@@ -136,16 +161,26 @@ const Dashboard: React.FC = () => {
     return clients.filter((c) => c.isActive !== false).length;
   }, [clients]);
 
-  // Billing Entity Split (Company vs Personal, excluding Cancelled)
+  // Billing Entity Split (Company vs Personal, excluding Cancelled & Draft)
   const companyInvoiceTotal = useMemo(() => {
     return invoices
-      .filter((inv) => inv.status !== 'Cancelled' && (inv.type || 'COMPANY') === 'COMPANY')
+      .filter(
+        (inv) =>
+          inv.status !== 'Cancelled' &&
+          inv.status !== 'Draft' &&
+          (inv.type || 'COMPANY') === 'COMPANY'
+      )
       .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
   }, [invoices]);
 
   const personalInvoiceTotal = useMemo(() => {
     return invoices
-      .filter((inv) => inv.status !== 'Cancelled' && inv.type === 'PERSONAL')
+      .filter(
+        (inv) =>
+          inv.status !== 'Cancelled' &&
+          inv.status !== 'Draft' &&
+          inv.type === 'PERSONAL'
+      )
       .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
   }, [invoices]);
 
@@ -153,7 +188,7 @@ const Dashboard: React.FC = () => {
   const companyPercent = totalAllInvoices > 0 ? Math.round((companyInvoiceTotal / totalAllInvoices) * 100) : 0;
   const personalPercent = totalAllInvoices > 0 ? 100 - companyPercent : 0;
 
-  // Dynamic 6-month trend computed from actual invoices & expenses
+  // Dynamic 6-month trend computed from actual invoices, credit notes, expenses & ad ledger
   const monthlyTrendData = useMemo(() => {
     const now = new Date();
     const months: { month: string; revenue: number; expenses: number; profit: number }[] = [];
@@ -161,30 +196,49 @@ const Dashboard: React.FC = () => {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       const label = `${d.toLocaleDateString('en-US', { month: 'short' })} ${String(d.getFullYear()).slice(-2)}`;
-      const revenue = invoices
-        .filter((inv) => inv.status !== 'Cancelled' && (inv.date || '').startsWith(ym))
+      const grossRev = invoices
+        .filter(
+          (inv) =>
+            inv.status !== 'Cancelled' &&
+            inv.status !== 'Draft' &&
+            (inv.date || '').trim().startsWith(ym)
+        )
         .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+      const creditedRev = creditNotes
+        .filter((cn) => (cn.date || '').trim().startsWith(ym))
+        .reduce((sum, cn) => sum + (Number(cn.amount) || 0), 0);
+      const revenue = Math.max(0, grossRev - creditedRev);
       const monthExp = expenses
-        .filter((exp) => (exp.date || '').startsWith(ym))
+        .filter((exp) => (exp.date || '').trim().startsWith(ym))
         .reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
+      const monthAd = adLedger
+        .filter((ad) => ad.type === 'Spend' && (ad.date || '').trim().startsWith(ym))
+        .reduce((sum, ad) => sum + (Number(ad.amount) || 0), 0);
+      const totalExp = monthExp + monthAd;
       months.push({
         month: label,
         revenue,
-        expenses: monthExp,
-        profit: revenue - monthExp,
+        expenses: totalExp,
+        profit: revenue - totalExp,
       });
     }
     return months;
-  }, [invoices, expenses]);
+  }, [invoices, creditNotes, expenses, adLedger]);
 
   // Credit notes total
   const totalCredited = useMemo(() => {
     return creditNotes.reduce((sum, cn) => sum + cn.amount, 0);
   }, [creditNotes]);
 
-  // Recent 4 invoices
+  // Recent 4 invoices sorted chronologically (latest first)
   const recentInvoices = useMemo(() => {
-    return invoices.slice(0, 4);
+    return [...invoices]
+      .sort((a, b) => {
+        const dateDiff = (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0);
+        if (dateDiff !== 0) return dateDiff;
+        return compareInvoiceNumbers(b.id, a.id);
+      })
+      .slice(0, 4);
   }, [invoices]);
 
   // Proposals & Income Forecasting Pipeline

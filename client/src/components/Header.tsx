@@ -56,10 +56,12 @@ const Header: React.FC = () => {
     };
 
     window.addEventListener('notifications-changed', handleNotificationsChanged);
+    window.addEventListener('cloud_sync_complete', handleNotificationsChanged);
     window.addEventListener('storage', handleNotificationsChanged);
 
     return () => {
       window.removeEventListener('notifications-changed', handleNotificationsChanged);
+      window.removeEventListener('cloud_sync_complete', handleNotificationsChanged);
       window.removeEventListener('storage', handleNotificationsChanged);
     };
   }, []);

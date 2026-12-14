@@ -242,6 +242,7 @@ export const saveStoredExpenseCategories = (cats: string[]): void => {
       new Set(cats.map((c) => c.trim()).filter(Boolean))
     );
     localStorage.setItem(STORAGE_KEY_EXPENSE_CATEGORIES, JSON.stringify(normalized));
+    window.dispatchEvent(new Event('expense_categories_updated'));
     const docs = normalized.map((name, idx) => ({ id: `exp-cat-${idx + 1}`, name }));
     apiBatchSave('expense_categories', docs).catch(console.warn);
   } catch (e) {
@@ -276,6 +277,8 @@ export const saveStoredExpenses = (expenses: Expense[]) => {
   try {
     const clean = dedupeById(expenses);
     localStorage.setItem(EXPENSES_STORAGE_KEY, JSON.stringify(clean));
+    window.dispatchEvent(new Event('expenses_updated'));
+    window.dispatchEvent(new CustomEvent('notifications-changed'));
     apiBatchSave('expenses', clean).catch(console.warn);
   } catch (e) {
     console.error('Failed to save expenses:', e);
@@ -297,6 +300,8 @@ export const saveStoredExpenseTemplates = (templates: RecurringTemplate[]) => {
   try {
     const clean = dedupeById(templates);
     localStorage.setItem(EXPENSE_TEMPLATES_STORAGE_KEY, JSON.stringify(clean));
+    window.dispatchEvent(new Event('expense_templates_updated'));
+    window.dispatchEvent(new CustomEvent('notifications-changed'));
     apiBatchSave('recurring_expense_templates', clean).catch(console.warn);
   } catch (e) {
     console.error('Failed to save recurring expense templates:', e);

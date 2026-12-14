@@ -267,13 +267,25 @@ export const initialRecurringTemplates: RecurringInvoiceTemplate[] = [
   },
 ];
 
+const dedupeInvoices = (items: Invoice[]): Invoice[] => {
+  const seen = new Set<string>();
+  return items.filter((inv) => {
+    if (!inv || typeof inv !== 'object') return false;
+    if (!inv.id) return true;
+    const key = `${inv.type || 'COMPANY'}:${String(inv.id)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 export const getStoredInvoices = (): Invoice[] => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_INVOICES);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed;
+        return dedupeInvoices(parsed);
       }
     }
   } catch (err) {
@@ -284,9 +296,11 @@ export const getStoredInvoices = (): Invoice[] => {
 
 export const saveStoredInvoices = (invoices: Invoice[]) => {
   try {
-    localStorage.setItem(STORAGE_KEY_INVOICES, JSON.stringify(invoices));
+    const clean = dedupeInvoices(invoices);
+    localStorage.setItem(STORAGE_KEY_INVOICES, JSON.stringify(clean));
     window.dispatchEvent(new Event('invoices_updated'));
-    apiBatchSave('invoices', invoices).catch(console.warn);
+    window.dispatchEvent(new CustomEvent('notifications-changed'));
+    apiBatchSave('invoices', clean).catch(console.warn);
   } catch (err) {
     console.error('Error saving invoices to localStorage', err);
   }
@@ -536,13 +550,25 @@ export const initialCreditNotes: CreditNote[] = [
   }
 ];
 
+const dedupeCreditNotes = (items: CreditNote[]): CreditNote[] => {
+  const seen = new Set<string>();
+  return items.filter((cn) => {
+    if (!cn || typeof cn !== 'object') return false;
+    if (!cn.id) return true;
+    const key = String(cn.id);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 export const getStoredCreditNotes = (): CreditNote[] => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_CREDIT_NOTES);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed;
+        return dedupeCreditNotes(parsed);
       }
     }
   } catch (err) {
@@ -553,9 +579,11 @@ export const getStoredCreditNotes = (): CreditNote[] => {
 
 export const saveStoredCreditNotes = (creditNotes: CreditNote[]) => {
   try {
-    localStorage.setItem(STORAGE_KEY_CREDIT_NOTES, JSON.stringify(creditNotes));
+    const clean = dedupeCreditNotes(creditNotes);
+    localStorage.setItem(STORAGE_KEY_CREDIT_NOTES, JSON.stringify(clean));
     window.dispatchEvent(new Event('credit_notes_updated'));
-    apiBatchSave('credit_notes', creditNotes).catch(console.warn);
+    window.dispatchEvent(new CustomEvent('notifications-changed'));
+    apiBatchSave('credit_notes', clean).catch(console.warn);
   } catch (err) {
     console.error('Error saving credit notes to localStorage', err);
   }

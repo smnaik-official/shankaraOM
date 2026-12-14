@@ -38,6 +38,7 @@ import { OverheadAllocationModal } from './OverheadAllocationModal';
 import { ClientProfitabilityPDF, ClientProfitabilityRegisterPDF } from './ClientProfitabilityPDF';
 import { getStoredBillingProfiles } from '../data/profile';
 import { formatDateDMY } from '../utils/date';
+import { syncIfStale } from '../services/api';
 
 type PeriodMode = 'monthly' | 'quarterly' | 'financial_year' | 'all_time';
 
@@ -105,6 +106,12 @@ export const ClientProfitability: React.FC = () => {
 
   useEffect(() => {
     const handleUpdate = () => setRefreshKey((k) => k + 1);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleUpdate();
+        syncIfStale().catch(() => {});
+      }
+    };
     window.addEventListener('invoices_updated', handleUpdate);
     window.addEventListener('clients_updated', handleUpdate);
     window.addEventListener('credit_notes_updated', handleUpdate);
@@ -114,7 +121,10 @@ export const ClientProfitability: React.FC = () => {
     window.addEventListener('client_direct_expenses_updated', handleUpdate);
     window.addEventListener('overhead_config_updated', handleUpdate);
     window.addEventListener('expenses_updated', handleUpdate);
+    window.addEventListener('cloud_sync_complete', handleUpdate);
     window.addEventListener('storage', handleUpdate);
+    document.addEventListener('visibilitychange', handleVisibility);
+    syncIfStale().catch(() => {});
     return () => {
       window.removeEventListener('invoices_updated', handleUpdate);
       window.removeEventListener('clients_updated', handleUpdate);
@@ -125,7 +135,9 @@ export const ClientProfitability: React.FC = () => {
       window.removeEventListener('client_direct_expenses_updated', handleUpdate);
       window.removeEventListener('overhead_config_updated', handleUpdate);
       window.removeEventListener('expenses_updated', handleUpdate);
+      window.removeEventListener('cloud_sync_complete', handleUpdate);
       window.removeEventListener('storage', handleUpdate);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 

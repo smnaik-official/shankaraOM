@@ -95,19 +95,45 @@ export async function apiDeleteItem(collection: string, id: string): Promise<boo
   }
 }
 
-// Batch replace/update a whole collection
-export async function apiBatchSave<T = any>(collection: string, items: T[]): Promise<boolean> {
-  try {
-    const res = await fetch(`${API_BASE}/${collection}/batch`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items }),
+// Track per-collection write queues and epochs so rapid mutations serialize cleanly
+// and in-flight writes are never overwritten by a stale cloud sync read.
+const collectionWriteQueues = new Map<string, Promise<boolean>>();
+const collectionWriteEpochs = new Map<string, number>();
+
+export function hasPendingCloudWrites(collection?: string): boolean {
+  if (collection) return collectionWriteQueues.has(collection);
+  return collectionWriteQueues.size > 0;
+}
+
+// Batch replace/update a whole collection (serialized per collection)
+export function apiBatchSave<T = any>(collection: string, items: T[]): Promise<boolean> {
+  const nextEpoch = (collectionWriteEpochs.get(collection) || 0) + 1;
+  collectionWriteEpochs.set(collection, nextEpoch);
+
+  const prev = collectionWriteQueues.get(collection) || Promise.resolve(true);
+  const run = prev
+    .catch(() => false)
+    .then(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/${collection}/batch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items }),
+        });
+        return res.ok;
+      } catch (err) {
+        console.error(`[Cloud Batch Error] ${collection}:`, err);
+        return false;
+      }
     });
-    return res.ok;
-  } catch (err) {
-    console.error(`[Cloud Batch Error] ${collection}:`, err);
-    return false;
-  }
+
+  collectionWriteQueues.set(collection, run);
+  run.finally(() => {
+    if (collectionWriteQueues.get(collection) === run) {
+      collectionWriteQueues.delete(collection);
+    }
+  });
+  return run;
 }
 
 // Synchronize all data from MongoDB into local state
@@ -160,91 +186,130 @@ export const COLLECTION_EVENTS: Record<string, string> = {
   quotations: 'quotations_updated',
 };
 
+let activeSyncPromise: Promise<void> | null = null;
+let lastSyncTimestamp = 0;
+
 // Pull authoritative state from MongoDB Atlas on app load / manual re-sync
 export async function initializeCloudSync(): Promise<void> {
-  try {
-    const status = await checkDatabaseHealth();
-    if (!status.connected) {
-      console.warn('[Cloud Sync] Backend or MongoDB Atlas is offline. Running in local cache mode.');
-      return;
-    }
+  if (activeSyncPromise) {
+    return activeSyncPromise;
+  }
 
-    const remoteData = await syncAllFromMongo();
-    if (!remoteData) return;
-
-    for (const [collection, key] of Object.entries(COLLECTION_KEYS)) {
-      const remoteItems = remoteData[collection];
-      if (remoteItems === undefined) continue;
-
-      if (collection === 'billing_profiles') {
-        const profileObj = Array.isArray(remoteItems) ? remoteItems[0] : remoteItems;
-        if (profileObj && typeof profileObj === 'object' && profileObj.company) {
-          localStorage.setItem(key, JSON.stringify(profileObj));
-          const evt = COLLECTION_EVENTS[collection];
-          if (evt) window.dispatchEvent(new Event(evt));
-        }
-        continue;
+  activeSyncPromise = (async () => {
+    try {
+      // Wait for any in-flight local writes to finish before pulling from MongoDB
+      if (collectionWriteQueues.size > 0) {
+        await Promise.allSettled(Array.from(collectionWriteQueues.values()));
       }
 
-      if (collection === 'expense_categories' || collection === 'subscription_categories') {
-        if (Array.isArray(remoteItems) && remoteItems.length > 0) {
-          const names = Array.from(
-            new Set(
-              remoteItems
-                .map((item: any) => (typeof item === 'string' ? item.trim() : String(item?.name || '').trim()))
-                .filter(Boolean)
-            )
-          );
-          if (names.length > 0) {
-            localStorage.setItem(key, JSON.stringify(names));
+      const status = await checkDatabaseHealth();
+      if (!status.connected) {
+        console.warn('[Cloud Sync] Backend or MongoDB Atlas is offline. Running in local cache mode.');
+        return;
+      }
+
+      const epochsAtStart = new Map<string, number>();
+      for (const collection of Object.keys(COLLECTION_KEYS)) {
+        epochsAtStart.set(collection, collectionWriteEpochs.get(collection) || 0);
+      }
+
+      const remoteData = await syncAllFromMongo();
+      if (!remoteData) return;
+
+      for (const [collection, key] of Object.entries(COLLECTION_KEYS)) {
+        // Skip overwriting if a new local mutation started for this collection while fetching
+        const currentEpoch = collectionWriteEpochs.get(collection) || 0;
+        if (currentEpoch !== (epochsAtStart.get(collection) || 0) || collectionWriteQueues.has(collection)) {
+          continue;
+        }
+
+        const remoteItems = remoteData[collection];
+        if (remoteItems === undefined) continue;
+
+        if (collection === 'billing_profiles') {
+          const profileObj = Array.isArray(remoteItems) ? remoteItems[0] : remoteItems;
+          if (profileObj && typeof profileObj === 'object' && profileObj.company) {
+            localStorage.setItem(key, JSON.stringify(profileObj));
             const evt = COLLECTION_EVENTS[collection];
             if (evt) window.dispatchEvent(new Event(evt));
           }
-        } else {
-          // One-time migration if categories were customized locally before cloud sync existed
-          try {
-            const localRaw = localStorage.getItem(key);
-            if (localRaw) {
-              const parsed = JSON.parse(localRaw);
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                const prefix = collection === 'expense_categories' ? 'exp-cat' : 'sub-cat';
-                const docs = parsed
+          continue;
+        }
+
+        if (collection === 'expense_categories' || collection === 'subscription_categories') {
+          if (Array.isArray(remoteItems) && remoteItems.length > 0) {
+            const names = Array.from(
+              new Set(
+                remoteItems
                   .map((item: any) => (typeof item === 'string' ? item.trim() : String(item?.name || '').trim()))
                   .filter(Boolean)
-                  .map((name: string, idx: number) => ({ id: `${prefix}-${idx + 1}`, name }));
-                if (docs.length > 0) {
-                  apiBatchSave(collection, docs).catch(console.warn);
+              )
+            );
+            if (names.length > 0) {
+              localStorage.setItem(key, JSON.stringify(names));
+              const evt = COLLECTION_EVENTS[collection];
+              if (evt) window.dispatchEvent(new Event(evt));
+            }
+          } else {
+            // One-time migration if categories were customized locally before cloud sync existed
+            try {
+              const localRaw = localStorage.getItem(key);
+              if (localRaw) {
+                const parsed = JSON.parse(localRaw);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                  const prefix = collection === 'expense_categories' ? 'exp-cat' : 'sub-cat';
+                  const docs = parsed
+                    .map((item: any) => (typeof item === 'string' ? item.trim() : String(item?.name || '').trim()))
+                    .filter(Boolean)
+                    .map((name: string, idx: number) => ({ id: `${prefix}-${idx + 1}`, name }));
+                  if (docs.length > 0) {
+                    apiBatchSave(collection, docs).catch(console.warn);
+                  }
                 }
               }
+            } catch {
+              // Ignore malformed localStorage cache
             }
-          } catch {
-            // Ignore malformed localStorage cache
+          }
+          continue;
+        }
+
+        if (Array.isArray(remoteItems)) {
+          // Deduplicate by id (or type:id for invoices) so accidental duplicate DB rows never inflate totals or break React keys
+          const seenKeys = new Set<string>();
+          const deduped = remoteItems.filter((item: any) => {
+            if (!item || typeof item !== 'object' || item.id === undefined || item.id === null) return true;
+            const k = collection === 'invoices' ? `${item.type || 'COMPANY'}:${String(item.id)}` : String(item.id);
+            if (seenKeys.has(k)) return false;
+            seenKeys.add(k);
+            return true;
+          });
+          // MongoDB Atlas is the source of truth; preserve empty arrays so deleted items stay deleted
+          localStorage.setItem(key, JSON.stringify(deduped));
+          const evt = COLLECTION_EVENTS[collection];
+          if (evt) {
+            window.dispatchEvent(new Event(evt));
           }
         }
-        continue;
       }
-
-      if (Array.isArray(remoteItems)) {
-        // Deduplicate by id (or type:id for invoices) so accidental duplicate DB rows never inflate totals or break React keys
-        const seenKeys = new Set<string>();
-        const deduped = remoteItems.filter((item: any) => {
-          if (!item || typeof item !== 'object' || item.id === undefined || item.id === null) return true;
-          const k = collection === 'invoices' ? `${item.type || 'COMPANY'}:${String(item.id)}` : String(item.id);
-          if (seenKeys.has(k)) return false;
-          seenKeys.add(k);
-          return true;
-        });
-        // MongoDB Atlas is the source of truth; preserve empty arrays so deleted items stay deleted
-        localStorage.setItem(key, JSON.stringify(deduped));
-        const evt = COLLECTION_EVENTS[collection];
-        if (evt) {
-          window.dispatchEvent(new Event(evt));
-        }
-      }
+      lastSyncTimestamp = Date.now();
+      window.dispatchEvent(new CustomEvent('notifications-changed'));
+      window.dispatchEvent(new CustomEvent('cloud_sync_complete'));
+      console.log('[Cloud Sync] Synchronized with MongoDB Atlas.');
+    } catch (err) {
+      console.error('[Cloud Sync] Initialization error:', err);
+    } finally {
+      activeSyncPromise = null;
     }
-    window.dispatchEvent(new CustomEvent('notifications-changed'));
-    console.log('[Cloud Sync] Synchronized with MongoDB Atlas.');
-  } catch (err) {
-    console.error('[Cloud Sync] Initialization error:', err);
+  })();
+
+  return activeSyncPromise;
+}
+
+// Re-sync from MongoDB if sufficient time has elapsed since last pull (safe against in-flight writes)
+export function syncIfStale(maxAgeMs = 15000): Promise<void> {
+  if (Date.now() - lastSyncTimestamp < maxAgeMs) {
+    return Promise.resolve();
   }
+  return initializeCloudSync();
 }

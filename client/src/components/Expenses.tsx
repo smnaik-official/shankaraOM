@@ -40,6 +40,7 @@ import {
   saveStoredExpenseCategories,
   STORAGE_KEY_EXPENSE_CATEGORIES,
 } from '../data/expenses';
+import { syncIfStale } from '../services/api';
 
 export interface Expense {
   id: string;
@@ -128,15 +129,32 @@ const Expenses: React.FC = () => {
       if (!ev.key || ev.key === 'shankara_recurring_expense_templates') handleTemplateSync();
       if (!ev.key || ev.key === STORAGE_KEY_EXPENSE_CATEGORIES) handleCategorySync();
     };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleExpenseSync();
+        handleTemplateSync();
+        handleCategorySync();
+        syncIfStale().catch(() => {});
+      }
+    };
     window.addEventListener('expenses_updated', handleExpenseSync);
     window.addEventListener('expense_templates_updated', handleTemplateSync);
     window.addEventListener('expense_categories_updated', handleCategorySync);
+    window.addEventListener('cloud_sync_complete', handleExpenseSync);
+    window.addEventListener('cloud_sync_complete', handleTemplateSync);
+    window.addEventListener('cloud_sync_complete', handleCategorySync);
     window.addEventListener('storage', handleStorage);
+    document.addEventListener('visibilitychange', handleVisibility);
+    syncIfStale().catch(() => {});
     return () => {
       window.removeEventListener('expenses_updated', handleExpenseSync);
       window.removeEventListener('expense_templates_updated', handleTemplateSync);
       window.removeEventListener('expense_categories_updated', handleCategorySync);
+      window.removeEventListener('cloud_sync_complete', handleExpenseSync);
+      window.removeEventListener('cloud_sync_complete', handleTemplateSync);
+      window.removeEventListener('cloud_sync_complete', handleCategorySync);
       window.removeEventListener('storage', handleStorage);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
@@ -144,16 +162,12 @@ const Expenses: React.FC = () => {
     if (!shouldPersistExpensesRef.current) return;
     shouldPersistExpensesRef.current = false;
     saveStoredExpenses(expenses);
-    window.dispatchEvent(new CustomEvent('notifications-changed'));
-    window.dispatchEvent(new Event('expenses_updated'));
   }, [expenses]);
 
   useEffect(() => {
     if (!shouldPersistTemplatesRef.current) return;
     shouldPersistTemplatesRef.current = false;
     saveStoredExpenseTemplates(recurringTemplates);
-    window.dispatchEvent(new CustomEvent('notifications-changed'));
-    window.dispatchEvent(new Event('expense_templates_updated'));
   }, [recurringTemplates]);
 
   // Modal states for One-Time Expense

@@ -47,12 +47,24 @@ export interface AdLedgerEntry {
 
 const STORAGE_KEY_AD_LEDGER = 'shankara_ad_ledger_data';
 
+const dedupeAdEntries = (items: AdLedgerEntry[]): AdLedgerEntry[] => {
+  const seen = new Set<string>();
+  return items.filter((entry) => {
+    if (!entry || typeof entry !== 'object') return false;
+    if (!entry.id) return true;
+    const key = String(entry.id);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 export const getStoredAdLedger = (): AdLedgerEntry[] => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_AD_LEDGER);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? dedupeAdEntries(parsed) : [];
   } catch {
     return [];
   }
@@ -60,9 +72,10 @@ export const getStoredAdLedger = (): AdLedgerEntry[] => {
 
 const saveStoredAdLedger = (entries: AdLedgerEntry[]) => {
   try {
-    localStorage.setItem(STORAGE_KEY_AD_LEDGER, JSON.stringify(entries));
+    const clean = dedupeAdEntries(entries);
+    localStorage.setItem(STORAGE_KEY_AD_LEDGER, JSON.stringify(clean));
     window.dispatchEvent(new Event('ad_ledger_updated'));
-    apiBatchSave('ad_ledger', entries).catch(console.warn);
+    apiBatchSave('ad_ledger', clean).catch(console.warn);
   } catch (e) {
     console.error('Failed to save ad ledger:', e);
   }

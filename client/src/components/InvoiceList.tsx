@@ -56,6 +56,7 @@ import {
   compareInvoiceNumbers,
   isUnpaidInvoice,
 } from '../data/invoices';
+import { syncIfStale } from '../services/api';
 
 const REASON_PRESETS = [
   'Post-Sale Discount / Commercial Settlement',
@@ -217,7 +218,7 @@ const InvoiceList: React.FC = () => {
 
   const [clients, setClients] = useState(() => getStoredClients());
 
-  // Listen for storage events
+  // Listen for cloud sync, storage & visibility updates
   useEffect(() => {
     const handleSync = () => {
       setInvoices(getStoredInvoices());
@@ -225,17 +226,28 @@ const InvoiceList: React.FC = () => {
       setCreditNotes(getStoredCreditNotes());
       setClients(getStoredClients());
     };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleSync();
+        syncIfStale().catch(() => {});
+      }
+    };
     window.addEventListener('invoices_updated', handleSync);
     window.addEventListener('recurring_invoices_updated', handleSync);
     window.addEventListener('credit_notes_updated', handleSync);
     window.addEventListener('clients_updated', handleSync);
+    window.addEventListener('cloud_sync_complete', handleSync);
     window.addEventListener('storage', handleSync);
+    document.addEventListener('visibilitychange', handleVisibility);
+    syncIfStale().catch(() => {});
     return () => {
       window.removeEventListener('invoices_updated', handleSync);
       window.removeEventListener('recurring_invoices_updated', handleSync);
       window.removeEventListener('credit_notes_updated', handleSync);
       window.removeEventListener('clients_updated', handleSync);
+      window.removeEventListener('cloud_sync_complete', handleSync);
       window.removeEventListener('storage', handleSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 

@@ -38,9 +38,10 @@ import {
 import { pdf } from '@react-pdf/renderer';
 import { FinancialReportPDF } from './FinancialReportPDF';
 import { getStoredBillingProfiles } from '../data/profile';
-import { getStoredInvoices } from '../data/invoices';
+import { getStoredInvoices, getStoredCreditNotes } from '../data/invoices';
 import { getStoredExpenses } from '../data/expenses';
 import { getStoredAdLedger } from './AdLedger';
+import { syncIfStale } from '../services/api';
 import {
   getFinancialYearStart,
   getFinancialYearLabel,
@@ -260,18 +261,39 @@ const Reports: React.FC = () => {
   const exportDropdownRef = React.useRef<HTMLDivElement>(null);
 
   const [invoices, setInvoices] = useState(() => getStoredInvoices());
+  const [creditNotes, setCreditNotes] = useState(() => getStoredCreditNotes());
   const [expenses, setExpenses] = useState(() => getStoredExpenses());
   const [adLedger, setAdLedger] = useState(() => getStoredAdLedger());
 
   useEffect(() => {
     const refresh = () => {
       setInvoices(getStoredInvoices());
+      setCreditNotes(getStoredCreditNotes());
       setExpenses(getStoredExpenses());
       setAdLedger(getStoredAdLedger());
     };
-    const events = ['invoices_updated', 'expenses_updated', 'ad_ledger_updated', 'storage'];
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refresh();
+        syncIfStale().catch(() => {});
+      }
+    };
+    const events = [
+      'invoices_updated',
+      'credit_notes_updated',
+      'expenses_updated',
+      'ad_ledger_updated',
+      'cloud_sync_complete',
+      'storage',
+    ];
     events.forEach((ev) => window.addEventListener(ev, refresh));
-    return () => events.forEach((ev) => window.removeEventListener(ev, refresh));
+    document.addEventListener('visibilitychange', handleVisibility);
+    refresh();
+    syncIfStale().catch(() => {});
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, refresh));
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   React.useEffect(() => {
@@ -288,11 +310,31 @@ const Reports: React.FC = () => {
     };
   }, [exportDropdownOpen]);
 
-  // Build monthly series from live invoices, expenses & ad ledger (previous FY Apr .. current month)
+  // Build monthly series from live invoices, credit notes, expenses & ad ledger (previous FY Apr .. latest active/current month)
   const rawMonthlyData = useMemo<MonthlyRecord[]>(() => {
     const now = new Date();
     const startDate = new Date(lastFyStart, 3, 1); // April of previous financial year
-    const endDate = new Date(now.getFullYear(), now.getMonth(), 1);
+    const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const maxFutureDate = new Date(currentFyStart + 2, 2, 1); // Sanity cap: up to Mar of next FY
+
+    let endDate = currentMonthStart;
+    const considerDate = (rawDate?: string) => {
+      const ymMatch = (rawDate || '').trim().match(/^(\d{4})-(\d{2})/);
+      if (!ymMatch) return;
+      const d = new Date(Number(ymMatch[1]), Number(ymMatch[2]) - 1, 1);
+      if (!Number.isNaN(d.getTime()) && d > endDate && d <= maxFutureDate) {
+        endDate = d;
+      }
+    };
+
+    invoices.forEach((inv) => {
+      if (inv.status !== 'Cancelled' && inv.status !== 'Draft') considerDate(inv.date);
+    });
+    creditNotes.forEach((cn) => considerDate(cn.date));
+    expenses.forEach((exp) => considerDate(exp.date));
+    adLedger.forEach((ad) => {
+      if (ad.type === 'Spend') considerDate(ad.date);
+    });
 
     const buckets: MonthlyRecord[] = [];
     for (
@@ -307,9 +349,18 @@ const Reports: React.FC = () => {
       const longM = cursor.toLocaleDateString('en-US', { month: 'long' });
       const qInfo = getFinancialQuarterInfo(cursor);
 
-      const income = invoices
-        .filter((inv) => inv.status !== 'Cancelled' && (inv.date || '').startsWith(ym))
+      const grossInvoiced = invoices
+        .filter(
+          (inv) =>
+            inv.status !== 'Cancelled' &&
+            inv.status !== 'Draft' &&
+            (inv.date || '').trim().startsWith(ym)
+        )
         .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+      const credited = creditNotes
+        .filter((cn) => (cn.date || '').trim().startsWith(ym))
+        .reduce((sum, cn) => sum + (Number(cn.amount) || 0), 0);
+      const income = Math.max(0, grossInvoiced - credited);
 
       const monthExps = expenses.filter((exp) => (exp.date || '').trim().startsWith(ym));
       const payroll = monthExps
@@ -351,7 +402,7 @@ const Reports: React.FC = () => {
       });
     }
     return buckets;
-  }, [invoices, expenses, adLedger]);
+  }, [invoices, creditNotes, expenses, adLedger]);
 
   // Process raw data with MoM metrics across full history
   const enrichedData = useMemo(() => {
@@ -400,21 +451,34 @@ const Reports: React.FC = () => {
     }
   }, [enrichedData, timeRange]);
 
-  // Dynamic client & profile revenue breakdown for selected period
+  // Dynamic client & profile revenue breakdown for selected period (net of credit notes)
   const { clientRevenueShare, invoiceProfileShare } = useMemo(() => {
     const activeMonths = new Set(displayData.map((d) => d.ym));
     const periodInvoices = invoices.filter(
-      (inv) => inv.status !== 'Cancelled' && activeMonths.has((inv.date || '').slice(0, 7))
+      (inv) =>
+        inv.status !== 'Cancelled' &&
+        inv.status !== 'Draft' &&
+        activeMonths.has((inv.date || '').trim().slice(0, 7))
     );
-    const totalRev = periodInvoices.reduce((s, inv) => s + (Number(inv.amount) || 0), 0);
+    const periodCreditNotes = creditNotes.filter((cn) =>
+      activeMonths.has((cn.date || '').trim().slice(0, 7))
+    );
 
     const byClient = new Map<string, number>();
     periodInvoices.forEach((inv) => {
       const name = inv.client || 'Unknown Client';
       byClient.set(name, (byClient.get(name) || 0) + (Number(inv.amount) || 0));
     });
+    periodCreditNotes.forEach((cn) => {
+      const name = cn.client || 'Unknown Client';
+      const existing = byClient.get(name) || 0;
+      byClient.set(name, Math.max(0, existing - (Number(cn.amount) || 0)));
+    });
 
-    const sortedClients = Array.from(byClient.entries()).sort((a, b) => b[1] - a[1]);
+    const totalRev = Array.from(byClient.values()).reduce((s, val) => s + val, 0);
+    const sortedClients = Array.from(byClient.entries())
+      .filter(([, val]) => val > 0)
+      .sort((a, b) => b[1] - a[1]);
     const topClients = sortedClients.slice(0, 4);
     const othersTotal = sortedClients.slice(4).reduce((s, [, val]) => s + val, 0);
     if (othersTotal > 0) {
@@ -428,30 +492,44 @@ const Reports: React.FC = () => {
       color: CLIENT_SHARE_COLORS[idx % CLIENT_SHARE_COLORS.length],
     }));
 
-    const companyTotal = periodInvoices
-      .filter((inv) => inv.type === 'COMPANY')
-      .reduce((s, inv) => s + (Number(inv.amount) || 0), 0);
-    const personalTotal = periodInvoices
-      .filter((inv) => inv.type === 'PERSONAL')
-      .reduce((s, inv) => s + (Number(inv.amount) || 0), 0);
+    const companyCredited = periodCreditNotes
+      .filter((cn) => (cn.type || 'COMPANY') === 'COMPANY')
+      .reduce((s, cn) => s + (Number(cn.amount) || 0), 0);
+    const personalCredited = periodCreditNotes
+      .filter((cn) => cn.type === 'PERSONAL')
+      .reduce((s, cn) => s + (Number(cn.amount) || 0), 0);
+
+    const companyTotal = Math.max(
+      0,
+      periodInvoices
+        .filter((inv) => (inv.type || 'COMPANY') === 'COMPANY')
+        .reduce((s, inv) => s + (Number(inv.amount) || 0), 0) - companyCredited
+    );
+    const personalTotal = Math.max(
+      0,
+      periodInvoices
+        .filter((inv) => inv.type === 'PERSONAL')
+        .reduce((s, inv) => s + (Number(inv.amount) || 0), 0) - personalCredited
+    );
+    const profileSum = companyTotal + personalTotal;
 
     const profileShare = [
       {
         name: 'Company Billing',
         value: companyTotal,
-        percentage: totalRev > 0 ? Number(((companyTotal / totalRev) * 100).toFixed(1)) : 0,
+        percentage: profileSum > 0 ? Number(((companyTotal / profileSum) * 100).toFixed(1)) : 0,
         color: '#4f46e5',
       },
       {
         name: 'Personal Billing',
         value: personalTotal,
-        percentage: totalRev > 0 ? Number(((personalTotal / totalRev) * 100).toFixed(1)) : 0,
+        percentage: profileSum > 0 ? Number(((personalTotal / profileSum) * 100).toFixed(1)) : 0,
         color: '#ec4899',
       },
     ];
 
     return { clientRevenueShare: clientShare, invoiceProfileShare: profileShare };
-  }, [displayData, invoices]);
+  }, [displayData, invoices, creditNotes]);
 
   // Dynamic range label description
   const rangeDescription = useMemo(() => {
@@ -889,39 +967,52 @@ const Reports: React.FC = () => {
             </div>
 
             {/* Quick Chart KPI Callouts */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6 bg-gray-50 p-3.5 rounded-lg border border-gray-100 text-xs">
-              <div>
-                <span className="text-gray-500">Highest Inflow Month:</span>
-                <p className="font-semibold text-gray-800 text-sm mt-0.5">
-                  {displayData.reduce((prev, curr) => (curr.income > prev.income ? curr : prev), displayData[0])?.month} (
-                  {formatCurrency(
-                    displayData.reduce((prev, curr) => (curr.income > prev.income ? curr : prev), displayData[0])?.income || 0
-                  )})
-                </p>
-              </div>
-              <div>
-                <span className="text-gray-500">Highest Margin Month:</span>
-                <p className="font-semibold text-indigo-600 text-sm mt-0.5">
-                  {displayData.reduce((prev, curr) => (curr.profitMargin > prev.profitMargin ? curr : prev), displayData[0])?.month} (
-                  {displayData.reduce((prev, curr) => (curr.profitMargin > prev.profitMargin ? curr : prev), displayData[0])?.profitMargin}% Margin)
-                </p>
-              </div>
-              <div>
-                <span className="text-gray-500">Lowest Burn Month:</span>
-                <p className="font-semibold text-gray-800 text-sm mt-0.5">
-                  {displayData.reduce((prev, curr) => (curr.expenses < prev.expenses ? curr : prev), displayData[0])?.month} (
-                  {formatCurrency(
-                    displayData.reduce((prev, curr) => (curr.expenses < prev.expenses ? curr : prev), displayData[0])?.expenses || 0
-                  )})
-                </p>
-              </div>
-              <div>
-                <span className="text-gray-500">Average Monthly Spread:</span>
-                <p className="font-semibold text-indigo-600 text-sm mt-0.5">
-                  +{formatCompactCurrency(aggregates.totalNetProfit / (displayData.length || 1))} Net / mo
-                </p>
-              </div>
-            </div>
+            {(() => {
+              const activeMonths = displayData.filter((d) => d.income > 0 || d.expenses > 0);
+              const pool = activeMonths.length > 0 ? activeMonths : displayData;
+              const highestInflow = pool.reduce(
+                (prev, curr) => (curr.income > prev.income ? curr : prev),
+                pool[0]
+              );
+              const highestMargin = pool.reduce(
+                (prev, curr) => (curr.profitMargin > prev.profitMargin ? curr : prev),
+                pool[0]
+              );
+              const lowestBurn = pool.reduce(
+                (prev, curr) => (curr.expenses < prev.expenses ? curr : prev),
+                pool[0]
+              );
+              const avgSpread = aggregates.totalNetProfit / (displayData.length || 1);
+              return (
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6 bg-gray-50 p-3.5 rounded-lg border border-gray-100 text-xs">
+                  <div>
+                    <span className="text-gray-500">Highest Inflow Month:</span>
+                    <p className="font-semibold text-gray-800 text-sm mt-0.5">
+                      {highestInflow?.month || '—'} ({formatCurrency(highestInflow?.income || 0)})
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">Highest Margin Month:</span>
+                    <p className="font-semibold text-indigo-600 text-sm mt-0.5">
+                      {highestMargin?.month || '—'} ({highestMargin?.profitMargin ?? 0}% Margin)
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">Lowest Burn Month:</span>
+                    <p className="font-semibold text-gray-800 text-sm mt-0.5">
+                      {lowestBurn?.month || '—'} ({formatCurrency(lowestBurn?.expenses || 0)})
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">Average Monthly Spread:</span>
+                    <p className={`font-semibold text-sm mt-0.5 ${avgSpread >= 0 ? 'text-indigo-600' : 'text-rose-600'}`}>
+                      {avgSpread >= 0 ? '+' : ''}
+                      {formatCompactCurrency(Math.round(avgSpread))} Net / mo
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Recharts Bar Graph */}
             <div className="h-80 sm:h-96">
@@ -1048,7 +1139,7 @@ const Reports: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {displayData.map((row) => (
-                    <tr key={row.month} className="hover:bg-gray-50 transition-colors">
+                    <tr key={row.ym} className="hover:bg-gray-50 transition-colors">
                       <td className="py-3 px-4 font-semibold text-gray-900">{row.fullMonth}</td>
                       <td className="py-3 px-4 font-medium text-gray-900">{formatCurrency(row.income)}</td>
                       <td className="py-3 px-4">
