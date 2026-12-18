@@ -238,19 +238,35 @@ const Dashboard: React.FC = () => {
   const companyPercent = totalAllInvoices > 0 ? Math.round((companyInvoiceTotal / totalAllInvoices) * 100) : 0;
   const personalPercent = totalAllInvoices > 0 ? 100 - companyPercent : 0;
 
-  // Current Financial Year trend (Apr of current FY .. current/latest active month of current FY)
-  const currentFyStart = getFinancialYearStart(new Date());
-  const currentFyLabel = getFinancialYearLabel(currentFyStart);
+  // Financial year & chart time range filter
+  type ChartTimeRange = '3M' | '6M' | '9M' | '12M' | 'THIS_FY' | 'LAST_FY';
+  const [chartTimeRange, setChartTimeRange] = useState<ChartTimeRange>('THIS_FY');
 
-  const monthlyTrendData = useMemo(() => {
+  const currentFyStart = getFinancialYearStart(new Date());
+  const lastFyStart = currentFyStart - 1;
+  const currentFyLabel = getFinancialYearLabel(currentFyStart);
+  const lastFyLabel = getFinancialYearLabel(lastFyStart);
+
+  const chartRangeOptions: { id: ChartTimeRange; label: string }[] = [
+    { id: '3M', label: 'Last 3 Months' },
+    { id: '6M', label: 'Last 6 Months' },
+    { id: '9M', label: 'Last 9 Months' },
+    { id: '12M', label: 'Last 1 Year' },
+    { id: 'THIS_FY', label: `This FY (${currentFyLabel})` },
+    { id: 'LAST_FY', label: `Last FY (${lastFyLabel})` },
+  ];
+
+  const activeRangeLabel =
+    chartRangeOptions.find((opt) => opt.id === chartTimeRange)?.label || currentFyLabel;
+
+  const fullMonthlyHistory = useMemo(() => {
     const now = new Date();
-    const fyStartMonth = new Date(currentFyStart, 3, 1); // April of current FY
-    const fyEndMonthCap = new Date(currentFyStart + 1, 2, 1); // March of current FY
-    let endMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    if (endMonth < fyStartMonth) endMonth = fyStartMonth;
-    if (endMonth > fyEndMonthCap) endMonth = fyEndMonthCap;
+    const startMonth = new Date(lastFyStart, 3, 1); // April of last FY
+    const endMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
     const months: {
+      ym: string;
+      fyStartYear: number;
       month: string;
       revenue: number;
       miscIncome: number;
@@ -261,7 +277,7 @@ const Dashboard: React.FC = () => {
     }[] = [];
 
     for (
-      let cursor = new Date(fyStartMonth.getFullYear(), fyStartMonth.getMonth(), 1);
+      let cursor = new Date(startMonth.getFullYear(), startMonth.getMonth(), 1);
       cursor <= endMonth;
       cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1)
     ) {
@@ -291,6 +307,8 @@ const Dashboard: React.FC = () => {
         .reduce((sum, ad) => sum + (Number(ad.amount) || 0), 0);
       const totalExp = monthExp + monthAd;
       months.push({
+        ym,
+        fyStartYear: getFinancialYearStart(d),
         month: label,
         revenue,
         miscIncome: monthMisc,
@@ -301,7 +319,25 @@ const Dashboard: React.FC = () => {
       });
     }
     return months;
-  }, [invoices, creditNotes, miscIncome, expenses, adLedger, currentFyStart]);
+  }, [invoices, creditNotes, miscIncome, expenses, adLedger, lastFyStart]);
+
+  const monthlyTrendData = useMemo(() => {
+    switch (chartTimeRange) {
+      case '3M':
+        return fullMonthlyHistory.slice(-3);
+      case '6M':
+        return fullMonthlyHistory.slice(-6);
+      case '9M':
+        return fullMonthlyHistory.slice(-9);
+      case '12M':
+        return fullMonthlyHistory.slice(-12);
+      case 'LAST_FY':
+        return fullMonthlyHistory.filter((d) => d.fyStartYear === lastFyStart);
+      case 'THIS_FY':
+      default:
+        return fullMonthlyHistory.filter((d) => d.fyStartYear === currentFyStart);
+    }
+  }, [fullMonthlyHistory, chartTimeRange, currentFyStart, lastFyStart]);
 
   // Credit notes total
   const totalCredited = useMemo(() => {
@@ -465,126 +501,152 @@ const Dashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* 3. Visual Charts (70% Revenue & Profit Performance + 30% Horizontal Expenses Bar Graph, Current FY) */}
-      <div className="grid grid-cols-1 lg:grid-cols-10 gap-6">
-        {/* 70% Left: Revenue & Net Profit Trend Area Chart */}
-        <div className="lg:col-span-7 bg-white p-5 rounded-xl border border-gray-200 shadow-2xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <div>
-              <h3 className="text-sm font-semibold text-gray-900">Revenue & Profit Performance</h3>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Monthly gross revenue vs. operating net profit ({currentFyLabel})
-              </p>
-            </div>
-            <div className="flex items-center gap-4 text-xs">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
-                <span className="text-gray-600 font-medium">Revenue</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-purple-500"></span>
-                <span className="text-gray-600 font-medium">Net Profit</span>
-              </div>
-            </div>
+      {/* 3. Visual Charts (55% Revenue & Profit Performance + 45% Horizontal Expenses Bar Graph with Period Filter) */}
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs text-gray-500 font-medium">
+            <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+            <span>Showing charts for: <strong className="text-gray-800">{activeRangeLabel}</strong></span>
           </div>
 
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={monthlyTrendData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="revenueGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.25} />
-                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0.0} />
-                  </linearGradient>
-                  <linearGradient id="profitGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#a855f7" stopOpacity={0.25} />
-                    <stop offset="95%" stopColor="#a855f7" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(val) =>
-                    Math.abs(val) >= 100000 ? `₹${(val / 100000).toFixed(1)}L` : `₹${Math.round(val / 1000)}k`
-                  }
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                />
-                <Tooltip content={<CustomChartTooltip />} />
-                <Area
-                  type="monotone"
-                  dataKey="revenue"
-                  stroke="#6366f1"
-                  strokeWidth={2}
-                  fillOpacity={1}
-                  fill="url(#revenueGrad)"
-                />
-                <Area
-                  type="monotone"
-                  dataKey="profit"
-                  stroke="#a855f7"
-                  strokeWidth={2}
-                  fillOpacity={1}
-                  fill="url(#profitGrad)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+          <div className="flex flex-wrap items-center bg-gray-100 p-1 rounded-lg border border-gray-200 text-xs font-medium">
+            {chartRangeOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setChartTimeRange(opt.id)}
+                className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  chartTimeRange === opt.id
+                    ? 'bg-white text-indigo-600 shadow-2xs font-semibold'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                {opt.id === 'THIS_FY' ? 'This FY' : opt.id === 'LAST_FY' ? 'Last FY' : opt.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* 30% Right: Horizontal Expenses Bar Graph */}
-        <div className="lg:col-span-3 bg-white p-5 rounded-xl border border-gray-200 shadow-2xs">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-sm font-semibold text-gray-900">Expenses</h3>
-              <p className="text-xs text-gray-500 mt-0.5">Monthly outflow ({currentFyLabel})</p>
+        <div className="grid grid-cols-1 lg:grid-cols-[55fr_45fr] gap-6">
+          {/* 55% Left: Revenue & Net Profit Trend Area Chart */}
+          <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-sm font-semibold text-gray-900">Revenue & Profit Performance</h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Monthly gross revenue vs. operating net profit ({activeRangeLabel})
+                </p>
+              </div>
+              <div className="flex items-center gap-4 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
+                  <span className="text-gray-600 font-medium">Revenue</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-purple-500"></span>
+                  <span className="text-gray-600 font-medium">Net Profit</span>
+                </div>
+              </div>
             </div>
-            <Link
-              to="/expenses"
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5"
-            >
-              <span>Ledger</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </Link>
+
+            <div className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={monthlyTrendData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="revenueGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#6366f1" stopOpacity={0.25} />
+                      <stop offset="95%" stopColor="#6366f1" stopOpacity={0.0} />
+                    </linearGradient>
+                    <linearGradient id="profitGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#a855f7" stopOpacity={0.25} />
+                      <stop offset="95%" stopColor="#a855f7" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                  <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(val) =>
+                      Math.abs(val) >= 100000 ? `₹${(val / 100000).toFixed(1)}L` : `₹${Math.round(val / 1000)}k`
+                    }
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                  />
+                  <Tooltip content={<CustomChartTooltip />} />
+                  <Area
+                    type="monotone"
+                    dataKey="revenue"
+                    stroke="#6366f1"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#revenueGrad)"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="profit"
+                    stroke="#a855f7"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#profitGrad)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
           </div>
 
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={monthlyTrendData}
-                layout="vertical"
-                margin={{ top: 4, right: 14, left: 0, bottom: 0 }}
+          {/* 45% Right: Horizontal Expenses Bar Graph */}
+          <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs min-w-0">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-sm font-semibold text-gray-900">Expenses</h3>
+                <p className="text-xs text-gray-500 mt-0.5">Monthly outflow ({activeRangeLabel})</p>
+              </div>
+              <Link
+                to="/expenses"
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5"
               >
-                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
-                <XAxis
-                  type="number"
-                  tickLine={false}
-                  axisLine={false}
-                  tickCount={4}
-                  tickFormatter={(val) =>
-                    val >= 100000 ? `₹${(val / 100000).toFixed(1)}L` : `₹${Math.round(val / 1000)}k`
-                  }
-                  tick={{ fontSize: 10, fill: '#64748b' }}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="month"
-                  width={46}
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                />
-                <Tooltip content={<CustomExpensesTooltip />} />
-                <Bar
-                  dataKey="expenses"
-                  name="Expenses"
-                  fill="#f43f5e"
-                  radius={[0, 5, 5, 0]}
-                  barSize={16}
-                />
-              </BarChart>
-            </ResponsiveContainer>
+                <span>Ledger</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+
+            <div className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={monthlyTrendData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 16, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
+                  <XAxis
+                    type="number"
+                    tickLine={false}
+                    axisLine={false}
+                    tickCount={4}
+                    tickFormatter={(val) =>
+                      val >= 100000 ? `₹${(val / 100000).toFixed(1)}L` : `₹${Math.round(val / 1000)}k`
+                    }
+                    tick={{ fontSize: 10, fill: '#64748b' }}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="month"
+                    width={56}
+                    tickLine={false}
+                    axisLine={false}
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                  />
+                  <Tooltip content={<CustomExpensesTooltip />} />
+                  <Bar
+                    dataKey="expenses"
+                    name="Expenses"
+                    fill="#f43f5e"
+                    radius={[0, 5, 5, 0]}
+                    barSize={16}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
         </div>
       </div>
