@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Plus,
   Edit,
@@ -14,7 +14,14 @@ import {
   CheckCircle2,
   Sparkles,
   Filter,
+  ChevronDown,
+  FileText,
+  FileSpreadsheet,
+  Loader2,
 } from 'lucide-react';
+import { pdf } from '@react-pdf/renderer';
+import { MiscIncomePDF } from './MiscIncomePDF';
+import { getStoredBillingProfiles } from '../data/profile';
 import {
   MiscIncomeEntry,
   getStoredMiscIncome,
@@ -57,6 +64,23 @@ const MiscIncome: React.FC = () => {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [exportDropdownOpen, setExportDropdownOpen] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const exportDropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (exportDropdownRef.current && !exportDropdownRef.current.contains(e.target as Node)) {
+        setExportDropdownOpen(false);
+      }
+    };
+    if (exportDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [exportDropdownOpen]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -300,6 +324,38 @@ const MiscIncome: React.FC = () => {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const handleExportPdf = async () => {
+    try {
+      setIsExportingPdf(true);
+      const companyProfile = getStoredBillingProfiles().company;
+      const doc = (
+        <MiscIncomePDF
+          entries={filteredEntries}
+          selectedMonth={selectedMonth}
+          companyName={companyProfile.legalName || companyProfile.tradeName}
+        />
+      );
+      const blob = await pdf(doc).toBlob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute(
+        'download',
+        `misc_income_${selectedMonth.toLowerCase()}_${formatISODateLocal(new Date())}.pdf`
+      );
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      setExportDropdownOpen(false);
+    } catch (err) {
+      console.error('Failed to generate Misc Income PDF:', err);
+      alert('Failed to generate PDF. Please try again.');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {toastMessage && (
@@ -310,17 +366,17 @@ const MiscIncome: React.FC = () => {
       )}
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-heading font-bold text-gray-900">Miscellaneous Income</h1>
           <p className="text-xs text-gray-500 mt-1">
-            Track non-invoice receipts such as Affiliate Commissions, ITR Refunds, Bank Interest, and Referrals. Automatically included in Dashboard & Financial Reports.
+            Track non-invoice receipts such as Affiliate Commissions, ITR Refunds, Bank Interest, and Referrals.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2 bg-white border border-gray-300 rounded-lg px-3 py-2 shadow-2xs">
-            <Calendar className="w-4 h-4 text-emerald-600" />
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 bg-white border border-gray-300 rounded-lg px-3 py-2 shadow-2xs whitespace-nowrap">
+            <Calendar className="w-4 h-4 text-emerald-600 flex-shrink-0" />
             <span className="text-xs font-semibold text-gray-600">Month:</span>
             <select
               value={selectedMonth}
@@ -352,25 +408,82 @@ const MiscIncome: React.FC = () => {
               setCategoryError(null);
               setIsCategoryModalOpen(true);
             }}
-            className="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            className="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
           >
             <Tag className="w-3.5 h-3.5 text-emerald-600" />
             <span>Categories ({categories.length})</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-gray-600" />
-            <span>CSV</span>
-          </button>
+          {/* Unified Export Button with Dropdown (PDF & CSV) */}
+          <div className="relative" ref={exportDropdownRef}>
+            <button
+              type="button"
+              onClick={() => setExportDropdownOpen((prev) => !prev)}
+              className="flex items-center gap-1.5 bg-white border border-gray-300 hover:border-emerald-400 hover:bg-gray-50 text-gray-700 px-3 py-2 rounded-lg text-xs font-semibold shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+              title="Export Miscellaneous Income"
+            >
+              <Download className="w-3.5 h-3.5 text-gray-600" />
+              <span>Export</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-gray-400 transition-transform duration-150 ${
+                  exportDropdownOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {exportDropdownOpen && (
+              <div className="absolute right-0 mt-1.5 w-60 bg-white rounded-xl shadow-lg border border-gray-200 py-1.5 z-50">
+                <div className="px-3.5 py-1.5 text-[10px] uppercase font-bold text-gray-400 tracking-wider border-b border-gray-100 mb-1">
+                  Choose Export Format
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isExportingPdf}
+                  onClick={handleExportPdf}
+                  className="w-full text-left px-3.5 py-2 hover:bg-indigo-50/60 flex items-center gap-3 transition-colors group cursor-pointer disabled:opacity-60"
+                >
+                  <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center flex-shrink-0 group-hover:bg-rose-100 transition-colors">
+                    {isExportingPdf ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-rose-600" />
+                    ) : (
+                      <FileText className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-semibold text-gray-900 group-hover:text-indigo-600">
+                      {isExportingPdf ? 'Generating PDF...' : 'Download as PDF'}
+                    </div>
+                    <div className="text-[10px] text-gray-500">Summary & receipt register</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleExportCsv();
+                    setExportDropdownOpen(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-emerald-50/60 flex items-center gap-3 transition-colors group cursor-pointer"
+                >
+                  <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0 group-hover:bg-emerald-100 transition-colors">
+                    <FileSpreadsheet className="w-4 h-4" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-semibold text-gray-900 group-hover:text-emerald-700">
+                      Download as CSV
+                    </div>
+                    <div className="text-[10px] text-gray-500">Spreadsheet for Excel / Sheets</div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
             onClick={handleOpenAdd}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 shadow-sm transition-colors cursor-pointer"
+            className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Add Misc Income</span>

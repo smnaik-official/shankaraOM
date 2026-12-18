@@ -81,29 +81,38 @@ const CustomChartTooltip = ({ active, payload, label }: any) => {
 const CustomExpensesTooltip = ({ active, payload, label }: any) => {
   if (active && payload && payload.length) {
     const row = payload[0]?.payload || {};
-    const expenses = row.expenses ?? payload[0]?.value ?? 0;
-    const operating = row.operatingExpenses ?? expenses;
+    const expenses = row.expenses ?? 0;
+    const recurring = row.recurringExpenses ?? 0;
+    const oneTime = row.oneTimeExpenses ?? 0;
     const adSpend = row.adSpend ?? 0;
 
     return (
-      <div className="bg-white p-3 rounded-xl border border-gray-200 shadow-lg text-xs space-y-1.5 min-w-[170px]">
+      <div className="bg-white p-3 rounded-xl border border-gray-200 shadow-lg text-xs space-y-1.5 min-w-[185px]">
         <div className="font-semibold text-gray-900 border-b border-gray-100 pb-1">{label}</div>
-        <div className="flex justify-between items-center text-rose-700 font-semibold">
+        <div className="flex justify-between items-center text-gray-700">
+          <span className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: '#6a5fa8' }}></span>
+            Recurring:
+          </span>
+          <span className="font-semibold text-gray-900">₹{recurring.toLocaleString()}</span>
+        </div>
+        <div className="flex justify-between items-center text-gray-700">
+          <span className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: '#cebbdb' }}></span>
+            One-Time:
+          </span>
+          <span className="font-semibold text-gray-900">₹{oneTime.toLocaleString()}</span>
+        </div>
+        {adSpend > 0 && (
+          <div className="flex justify-between items-center text-gray-500 text-[11px] pl-4">
+            <span>Incl. Ad Spend:</span>
+            <span>₹{adSpend.toLocaleString()}</span>
+          </div>
+        )}
+        <div className="flex justify-between items-center text-indigo-700 border-t border-gray-100 pt-1 font-semibold">
           <span>Total Expenses:</span>
           <span>₹{expenses.toLocaleString()}</span>
         </div>
-        {adSpend > 0 && (
-          <>
-            <div className="flex justify-between items-center text-gray-500 text-[11px]">
-              <span>Operating Ledger:</span>
-              <span>₹{operating.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between items-center text-gray-500 text-[11px]">
-              <span>Ad Spend Ledger:</span>
-              <span>₹{adSpend.toLocaleString()}</span>
-            </div>
-          </>
-        )}
       </div>
     );
   }
@@ -195,6 +204,8 @@ const Dashboard: React.FC = () => {
       revenue: number;
       miscIncome: number;
       expenses: number;
+      recurringExpenses: number;
+      oneTimeExpenses: number;
       operatingExpenses: number;
       adSpend: number;
       profit: number;
@@ -223,13 +234,19 @@ const Dashboard: React.FC = () => {
         .filter((m) => (m.date || '').trim().startsWith(ym))
         .reduce((sum, m) => sum + (Number(m.amount) || 0), 0);
       const revenue = Math.max(0, grossRev - creditedRev) + monthMisc;
-      const monthExp = expenses
-        .filter((exp) => (exp.date || '').trim().startsWith(ym))
+      const monthExpenseItems = expenses.filter((exp) => (exp.date || '').trim().startsWith(ym));
+      const recurringExp = monthExpenseItems
+        .filter((exp) => exp.isRecurring || Boolean(exp.recurringTemplateId))
         .reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
+      const oneTimeOperatingExp = monthExpenseItems
+        .filter((exp) => !exp.isRecurring && !exp.recurringTemplateId)
+        .reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
+      const monthExp = recurringExp + oneTimeOperatingExp;
       const monthAd = adLedger
         .filter((ad) => ad.type === 'Spend' && (ad.date || '').trim().startsWith(ym))
         .reduce((sum, ad) => sum + (Number(ad.amount) || 0), 0);
-      const totalExp = monthExp + monthAd;
+      const oneTimeExp = oneTimeOperatingExp + monthAd;
+      const totalExp = recurringExp + oneTimeExp;
       months.push({
         ym,
         fyStartYear: getFinancialYearStart(d),
@@ -237,6 +254,8 @@ const Dashboard: React.FC = () => {
         revenue,
         miscIncome: monthMisc,
         expenses: totalExp,
+        recurringExpenses: recurringExp,
+        oneTimeExpenses: oneTimeExp,
         operatingExpenses: monthExp,
         adSpend: monthAd,
         profit: revenue - totalExp,
@@ -621,20 +640,30 @@ const Dashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* 45% Right: Horizontal Expenses Bar Graph */}
+          {/* 45% Right: Horizontal Stacked Expenses Bar Graph */}
           <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs min-w-0">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
                 <h3 className="text-sm font-semibold text-gray-900">Expenses</h3>
                 <p className="text-xs text-gray-500 mt-0.5">Monthly outflow ({activeRangeLabel})</p>
               </div>
-              <Link
-                to="/expenses"
-                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5"
-              >
-                <span>Ledger</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </Link>
+              <div className="flex items-center gap-3 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: '#6a5fa8' }}></span>
+                  <span className="text-gray-600 font-medium">Recurring</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: '#cebbdb' }}></span>
+                  <span className="text-gray-600 font-medium">One-Time</span>
+                </div>
+                <Link
+                  to="/expenses"
+                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5"
+                >
+                  <span>Ledger</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
             </div>
 
             <div className="h-72">
@@ -665,9 +694,18 @@ const Dashboard: React.FC = () => {
                   />
                   <Tooltip content={<CustomExpensesTooltip />} />
                   <Bar
-                    dataKey="expenses"
-                    name="Expenses"
-                    fill="#f43f5e"
+                    dataKey="recurringExpenses"
+                    name="Recurring"
+                    stackId="expenses"
+                    fill="#6a5fa8"
+                    radius={[0, 0, 0, 0]}
+                    barSize={16}
+                  />
+                  <Bar
+                    dataKey="oneTimeExpenses"
+                    name="One-Time"
+                    stackId="expenses"
+                    fill="#cebbdb"
                     radius={[0, 5, 5, 0]}
                     barSize={16}
                   />

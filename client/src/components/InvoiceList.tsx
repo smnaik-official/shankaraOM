@@ -121,6 +121,20 @@ const InvoiceList: React.FC = () => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }, []);
   const [targetMonth, setTargetMonth] = useState<string>(currentMonthStr);
+  const [recurringTypeFilter, setRecurringTypeFilter] = useState<'ALL' | 'COMPANY' | 'PERSONAL'>('ALL');
+
+  const buildInvoicePdfFileName = (inv: Invoice, templateTitle?: string): string => {
+    const sanitize = (val: string) =>
+      val.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const safeInvId = sanitize(inv.id.replace(/\//g, '-'));
+    const resolvedTitle =
+      templateTitle ||
+      recurringTemplates.find((t) => t.id === inv.recurringTemplateId)?.title ||
+      inv.client ||
+      'Invoice';
+    const safeTitle = sanitize(resolvedTitle);
+    return `${safeInvId}_Invoice_${safeTitle}.pdf`;
+  };
 
   // Month filter for KPI overview cards and billing records ('ALL' or 'YYYY-MM')
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
@@ -294,9 +308,15 @@ const InvoiceList: React.FC = () => {
     return map;
   }, [recurringTemplates, invoices, targetMonth]);
 
-  // Metrics for recurring retainers
+  // Filtered recurring retainers by selected Invoice Type (All / Company / Personal)
+  const filteredRecurringTemplates = useMemo(() => {
+    if (recurringTypeFilter === 'ALL') return recurringTemplates;
+    return recurringTemplates.filter((t) => (t.type || 'COMPANY') === recurringTypeFilter);
+  }, [recurringTemplates, recurringTypeFilter]);
+
+  // Metrics for recurring retainers (scoped by selected Invoice Type filter)
   const recurringMetrics = useMemo(() => {
-    const active = recurringTemplates.filter((t) => t.isActive);
+    const active = filteredRecurringTemplates.filter((t) => t.isActive);
     const totalVolume = active.reduce((sum, t) => sum + t.total, 0);
 
     let generatedCount = 0;
@@ -320,7 +340,7 @@ const InvoiceList: React.FC = () => {
       pendingCount,
       pendingAmount,
     };
-  }, [recurringTemplates, recurringStatusMap, recurringScheduleMap]);
+  }, [filteredRecurringTemplates, recurringStatusMap, recurringScheduleMap]);
 
   // Generate single invoice from recurring template for targetMonth (uses current date as invoice date)
   const handleGenerateSingle = (template: RecurringInvoiceTemplate) => {
@@ -382,9 +402,9 @@ const InvoiceList: React.FC = () => {
     showToast(`Invoice ${newId} generated for ${template.clientName} (Dated ${formatDateDMY(currentDateStr)})`);
   };
 
-  // 1-Click Generate All Pending for Target Month (uses current date as invoice date)
+  // 1-Click Generate All Pending for Target Month (respects selected Invoice Type filter & uses current date)
   const handleGenerateAllPending = () => {
-    const active = recurringTemplates.filter((t) => t.isActive);
+    const active = filteredRecurringTemplates.filter((t) => t.isActive);
     const pendingTemplates = active.filter(
       (t) => !recurringStatusMap.has(t.id) && recurringScheduleMap.get(t.id)?.isDue
     );
@@ -1585,7 +1605,7 @@ const InvoiceList: React.FC = () => {
                           {/* Download PDF Option */}
                           <PDFDownloadLink
                             document={<InvoicePDF invoiceData={generateFullInvoiceData(inv)} />}
-                            fileName={`invoice_${inv.id.replace('/', '_')}.pdf`}
+                            fileName={buildInvoicePdfFileName(inv)}
                             className="p-1.5 rounded-lg text-gray-600 hover:text-indigo-600 hover:bg-indigo-50 border border-gray-200 hover:border-indigo-200 transition-colors inline-flex items-center gap-1 text-xs font-medium shadow-2xs"
                             title="Download PDF"
                           >
@@ -1789,6 +1809,24 @@ const InvoiceList: React.FC = () => {
                   Pending: <strong>{recurringMetrics.pendingCount}</strong>
                 </span>
               </div>
+
+              {/* Invoice Type Filter (All / Company / Personal) */}
+              <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg border border-gray-200 text-xs">
+                {(['ALL', 'COMPANY', 'PERSONAL'] as const).map((tOpt) => (
+                  <button
+                    key={tOpt}
+                    type="button"
+                    onClick={() => setRecurringTypeFilter(tOpt)}
+                    className={`px-2.5 py-1 rounded-md font-semibold transition-all cursor-pointer ${
+                      recurringTypeFilter === tOpt
+                        ? 'bg-white text-indigo-600 shadow-2xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    {tOpt === 'ALL' ? 'All Types' : tOpt === 'COMPANY' ? 'Company' : 'Personal'}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Right: Generate All Action */}
@@ -1828,7 +1866,7 @@ const InvoiceList: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-sm">
-                  {recurringTemplates.map((template) => {
+                  {filteredRecurringTemplates.map((template) => {
                     const generatedInvoice = recurringStatusMap.get(template.id);
                     const isGenerated = !!generatedInvoice;
                     const schedule = recurringScheduleMap.get(template.id);
@@ -1895,7 +1933,7 @@ const InvoiceList: React.FC = () => {
                               </span>
                               <PDFDownloadLink
                                 document={<InvoicePDF invoiceData={generateFullInvoiceData(generatedInvoice)} />}
-                                fileName={`invoice_${generatedInvoice.id.replace(/[\/-]/g, '_')}.pdf`}
+                                fileName={buildInvoicePdfFileName(generatedInvoice, template.title)}
                                 className="p-1 text-gray-400 hover:text-indigo-600 rounded hover:bg-gray-100 transition-colors"
                                 title="Download Generated Invoice PDF"
                               >
