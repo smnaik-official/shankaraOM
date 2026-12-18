@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import {
   BarChart,
   Bar,
@@ -39,6 +40,7 @@ import { pdf } from '@react-pdf/renderer';
 import { FinancialReportPDF } from './FinancialReportPDF';
 import { getStoredBillingProfiles } from '../data/profile';
 import { getStoredInvoices, getStoredCreditNotes } from '../data/invoices';
+import { getStoredMiscIncome } from '../data/miscIncome';
 import { getStoredExpenses } from '../data/expenses';
 import { getStoredAdLedger } from './AdLedger';
 import { syncIfStale } from '../services/api';
@@ -56,6 +58,8 @@ interface MonthlyRecord {
   year: number;
   fyStartYear: number;
   fyLabel: string;
+  invoiceIncome: number;
+  miscIncome: number;
   income: number;
   expenses: number;
   payroll: number;
@@ -212,6 +216,12 @@ const CustomTooltip = ({ active, payload, label }: any) => {
             </span>
             <span className="font-semibold text-gray-900">{formatCurrency(data.income)}</span>
           </div>
+          {data.miscIncome > 0 && (
+            <div className="flex justify-between items-center text-[11px] text-emerald-700 pl-4">
+              <span>Incl. Misc. Income:</span>
+              <span className="font-semibold">+{formatCurrency(data.miscIncome)}</span>
+            </div>
+          )}
           <div className="flex justify-between items-center text-gray-600">
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: '#cebbdb' }}></span>
@@ -262,6 +272,7 @@ const Reports: React.FC = () => {
 
   const [invoices, setInvoices] = useState(() => getStoredInvoices());
   const [creditNotes, setCreditNotes] = useState(() => getStoredCreditNotes());
+  const [miscIncome, setMiscIncome] = useState(() => getStoredMiscIncome());
   const [expenses, setExpenses] = useState(() => getStoredExpenses());
   const [adLedger, setAdLedger] = useState(() => getStoredAdLedger());
 
@@ -269,6 +280,7 @@ const Reports: React.FC = () => {
     const refresh = () => {
       setInvoices(getStoredInvoices());
       setCreditNotes(getStoredCreditNotes());
+      setMiscIncome(getStoredMiscIncome());
       setExpenses(getStoredExpenses());
       setAdLedger(getStoredAdLedger());
     };
@@ -281,6 +293,7 @@ const Reports: React.FC = () => {
     const events = [
       'invoices_updated',
       'credit_notes_updated',
+      'misc_income_updated',
       'expenses_updated',
       'ad_ledger_updated',
       'cloud_sync_complete',
@@ -331,6 +344,7 @@ const Reports: React.FC = () => {
       if (inv.status !== 'Cancelled' && inv.status !== 'Draft') considerDate(inv.date);
     });
     creditNotes.forEach((cn) => considerDate(cn.date));
+    miscIncome.forEach((m) => considerDate(m.date));
     expenses.forEach((exp) => considerDate(exp.date));
     adLedger.forEach((ad) => {
       if (ad.type === 'Spend') considerDate(ad.date);
@@ -360,7 +374,11 @@ const Reports: React.FC = () => {
       const credited = creditNotes
         .filter((cn) => (cn.date || '').trim().startsWith(ym))
         .reduce((sum, cn) => sum + (Number(cn.amount) || 0), 0);
-      const income = Math.max(0, grossInvoiced - credited);
+      const invoiceIncome = Math.max(0, grossInvoiced - credited);
+      const monthMisc = miscIncome
+        .filter((entry) => (entry.date || '').trim().startsWith(ym))
+        .reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
+      const income = invoiceIncome + monthMisc;
 
       const monthExps = expenses.filter((exp) => (exp.date || '').trim().startsWith(ym));
       const payroll = monthExps
@@ -392,6 +410,8 @@ const Reports: React.FC = () => {
         year: y,
         fyStartYear: qInfo.fyStartYear,
         fyLabel: qInfo.fyLabel,
+        invoiceIncome,
+        miscIncome: monthMisc,
         income,
         expenses: payroll + adSpend + software + office,
         payroll,
@@ -402,7 +422,7 @@ const Reports: React.FC = () => {
       });
     }
     return buckets;
-  }, [invoices, creditNotes, expenses, adLedger]);
+  }, [invoices, creditNotes, miscIncome, expenses, adLedger]);
 
   // Process raw data with MoM metrics across full history
   const enrichedData = useMemo(() => {
@@ -451,8 +471,8 @@ const Reports: React.FC = () => {
     }
   }, [enrichedData, timeRange]);
 
-  // Dynamic client & profile revenue breakdown for selected period (net of credit notes)
-  const { clientRevenueShare, invoiceProfileShare } = useMemo(() => {
+  // Dynamic client, misc income & profile revenue breakdown for selected period (net of credit notes)
+  const { clientRevenueShare, invoiceProfileShare, miscCategoryShare, totalPeriodMiscIncome } = useMemo(() => {
     const activeMonths = new Set(displayData.map((d) => d.ym));
     const periodInvoices = invoices.filter(
       (inv) =>
@@ -462,6 +482,9 @@ const Reports: React.FC = () => {
     );
     const periodCreditNotes = creditNotes.filter((cn) =>
       activeMonths.has((cn.date || '').trim().slice(0, 7))
+    );
+    const periodMisc = miscIncome.filter((entry) =>
+      activeMonths.has((entry.date || '').trim().slice(0, 7))
     );
 
     const byClient = new Map<string, number>();
@@ -511,7 +534,22 @@ const Reports: React.FC = () => {
         .filter((inv) => inv.type === 'PERSONAL')
         .reduce((s, inv) => s + (Number(inv.amount) || 0), 0) - personalCredited
     );
-    const profileSum = companyTotal + personalTotal;
+    const miscTotal = periodMisc.reduce((s, entry) => s + (Number(entry.amount) || 0), 0);
+    const profileSum = companyTotal + personalTotal + miscTotal;
+
+    const byMiscCat = new Map<string, number>();
+    periodMisc.forEach((entry) => {
+      const cat = (entry.category || 'Other Income').trim();
+      byMiscCat.set(cat, (byMiscCat.get(cat) || 0) + (Number(entry.amount) || 0));
+    });
+    const miscShare = Array.from(byMiscCat.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, value], idx) => ({
+        name,
+        value,
+        percentage: miscTotal > 0 ? Number(((value / miscTotal) * 100).toFixed(1)) : 0,
+        color: DYNAMIC_CATEGORY_PALETTE[idx % DYNAMIC_CATEGORY_PALETTE.length],
+      }));
 
     const profileShare = [
       {
@@ -526,10 +564,21 @@ const Reports: React.FC = () => {
         percentage: profileSum > 0 ? Number(((personalTotal / profileSum) * 100).toFixed(1)) : 0,
         color: '#ec4899',
       },
+      {
+        name: 'Miscellaneous Income',
+        value: miscTotal,
+        percentage: profileSum > 0 ? Number(((miscTotal / profileSum) * 100).toFixed(1)) : 0,
+        color: '#10b981',
+      },
     ];
 
-    return { clientRevenueShare: clientShare, invoiceProfileShare: profileShare };
-  }, [displayData, invoices, creditNotes]);
+    return {
+      clientRevenueShare: clientShare,
+      invoiceProfileShare: profileShare,
+      miscCategoryShare: miscShare,
+      totalPeriodMiscIncome: miscTotal,
+    };
+  }, [displayData, invoices, creditNotes, miscIncome]);
 
   // Dynamic range label description
   const rangeDescription = useMemo(() => {
@@ -1535,41 +1584,74 @@ const Reports: React.FC = () => {
             </p>
           </div>
 
-          {/* Invoicing Mode: Company (GST) vs Personal */}
+          {/* Invoicing Mode: Company (GST), Personal & Miscellaneous Income */}
           <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h3 className="text-base font-heading font-bold text-gray-900">Invoicing Profile Split</h3>
-                  <p className="text-xs text-gray-500">Company vs Personal</p>
+                  <h3 className="text-base font-heading font-bold text-gray-900">Revenue Profile Split</h3>
+                  <p className="text-xs text-gray-500">Company, Personal & Miscellaneous Income</p>
                 </div>
-                <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-md">
-                  Tax Compliance
-                </span>
+                <Link
+                  to="/misc-income"
+                  className="text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-md transition-colors"
+                >
+                  + Misc. Income
+                </Link>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 my-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 my-3">
                 {invoiceProfileShare.map((profile) => (
-                  <div key={profile.name} className="p-4 rounded-xl border border-gray-200 bg-gray-50/70">
+                  <div key={profile.name} className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70">
                     <span className="text-xs text-gray-500 font-medium block mb-1">{profile.name}</span>
-                    <h4 className="text-xl font-heading font-bold text-gray-900">{formatCurrency(profile.value)}</h4>
-                    <div className="flex items-center justify-between mt-2 text-xs font-semibold text-indigo-600">
-                      <span>{profile.percentage}% of Total</span>
+                    <h4 className="text-lg font-heading font-bold text-gray-900">{formatCurrency(profile.value)}</h4>
+                    <div className="flex items-center justify-between mt-2 text-[11px] font-semibold text-indigo-600">
+                      <span>{profile.percentage}%</span>
                       <span className="text-gray-400 font-normal">
-                        {profile.name.includes('Company') ? 'GST Invoiced' : 'Direct Service'}
+                        {profile.name.includes('Company')
+                          ? 'GST Invoiced'
+                          : profile.name.includes('Personal')
+                          ? 'Direct Service'
+                          : 'Non-Invoice'}
                       </span>
                     </div>
                   </div>
                 ))}
               </div>
+
+              {miscCategoryShare.length > 0 && (
+                <div className="mt-4 pt-3 border-t border-gray-100 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-semibold text-gray-700">
+                    <span>Miscellaneous Income Breakdown</span>
+                    <span className="text-emerald-700">{formatCurrency(totalPeriodMiscIncome)}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {miscCategoryShare.map((cat) => (
+                      <div
+                        key={cat.name}
+                        className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-emerald-50/50 border border-emerald-100"
+                      >
+                        <span className="text-gray-700 truncate mr-2">{cat.name}</span>
+                        <span className="font-semibold text-emerald-800 whitespace-nowrap">
+                          {formatCurrency(cat.value)} ({cat.percentage}%)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="mt-4 p-3.5 bg-blue-50 border border-blue-100 rounded-lg text-xs text-blue-900 flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-blue-600 mt-0.5 flex-shrink-0" />
               <span>
                 {aggregates.totalIncome > 0
-                  ? `${invoiceProfileShare[0]?.percentage ?? 0}% of billings are handled under the GST Registered Company profile.`
-                  : 'No invoice billings recorded for the selected period yet.'}
+                  ? `${invoiceProfileShare[0]?.percentage ?? 0}% of total period revenue comes from GST Registered Company billings${
+                      totalPeriodMiscIncome > 0
+                        ? ` and ${formatCurrency(totalPeriodMiscIncome)} from miscellaneous non-invoice receipts.`
+                        : '.'
+                    }`
+                  : 'No revenue recorded for the selected period yet.'}
               </span>
             </div>
           </div>

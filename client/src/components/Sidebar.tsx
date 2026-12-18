@@ -13,12 +13,14 @@ import {
   TrendingUp,
   CalendarCheck,
   LogOut,
+  Coins,
 } from 'lucide-react';
 import { logoutUser } from '../utils/auth';
 
 const navItems = [
   { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
   { name: 'Invoices', path: '/invoices', icon: FileText },
+  { name: 'Misc. Income', path: '/misc-income', icon: Coins },
   { name: 'Clients', path: '/clients', icon: Users },
   { name: 'Prospects', path: '/prospects', icon: Send },
   { name: 'Quotations', path: '/quotations', icon: ScrollText },

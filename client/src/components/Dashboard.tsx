@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import {
   AreaChart,
   Area,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -34,6 +36,7 @@ import {
   compareInvoiceNumbers,
 } from '../data/invoices';
 import { getStoredExpenses } from '../data/expenses';
+import { getStoredMiscIncome } from '../data/miscIncome';
 import { getStoredAdLedger } from './AdLedger';
 import { getStoredClients } from './ClientList';
 import { getStoredProposals, calculatePipelineMetrics } from '../data/proposals';
@@ -46,14 +49,21 @@ const CustomChartTooltip = ({ active, payload, label }: any) => {
     const revenue = row.revenue ?? payload.find((p: any) => p.dataKey === 'revenue')?.value ?? 0;
     const profit = row.profit ?? payload.find((p: any) => p.dataKey === 'profit')?.value ?? 0;
     const expenses = row.expenses ?? 0;
+    const miscIncome = row.miscIncome ?? 0;
 
     return (
-      <div className="bg-white p-3 rounded-xl border border-gray-200 shadow-lg text-xs space-y-1.5 min-w-[170px]">
+      <div className="bg-white p-3 rounded-xl border border-gray-200 shadow-lg text-xs space-y-1.5 min-w-[175px]">
         <div className="font-semibold text-gray-900 border-b border-gray-100 pb-1">{label}</div>
         <div className="flex justify-between items-center text-indigo-700">
           <span>Revenue:</span>
           <span className="font-semibold">₹{revenue.toLocaleString()}</span>
         </div>
+        {miscIncome > 0 && (
+          <div className="flex justify-between items-center text-emerald-700 text-[11px]">
+            <span>Incl. Misc. Income:</span>
+            <span className="font-semibold">+₹{miscIncome.toLocaleString()}</span>
+          </div>
+        )}
         <div className="flex justify-between items-center text-slate-600">
           <span>Expenses:</span>
           <span className="font-semibold">₹{expenses.toLocaleString()}</span>
@@ -68,11 +78,44 @@ const CustomChartTooltip = ({ active, payload, label }: any) => {
   return null;
 };
 
+const CustomExpensesTooltip = ({ active, payload, label }: any) => {
+  if (active && payload && payload.length) {
+    const row = payload[0]?.payload || {};
+    const expenses = row.expenses ?? payload[0]?.value ?? 0;
+    const operating = row.operatingExpenses ?? expenses;
+    const adSpend = row.adSpend ?? 0;
+
+    return (
+      <div className="bg-white p-3 rounded-xl border border-gray-200 shadow-lg text-xs space-y-1.5 min-w-[170px]">
+        <div className="font-semibold text-gray-900 border-b border-gray-100 pb-1">{label}</div>
+        <div className="flex justify-between items-center text-rose-700 font-semibold">
+          <span>Total Expenses:</span>
+          <span>₹{expenses.toLocaleString()}</span>
+        </div>
+        {adSpend > 0 && (
+          <>
+            <div className="flex justify-between items-center text-gray-500 text-[11px]">
+              <span>Operating Ledger:</span>
+              <span>₹{operating.toLocaleString()}</span>
+            </div>
+            <div className="flex justify-between items-center text-gray-500 text-[11px]">
+              <span>Ad Spend Ledger:</span>
+              <span>₹{adSpend.toLocaleString()}</span>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+  return null;
+};
+
 const Dashboard: React.FC = () => {
   const [invoices, setInvoices] = useState(() => getStoredInvoices());
   const [recurringTemplates, setRecurringTemplates] = useState(() => getStoredRecurringTemplates());
   const [clients, setClients] = useState(() => getStoredClients());
   const [creditNotes, setCreditNotes] = useState(() => getStoredCreditNotes());
+  const [miscIncome, setMiscIncome] = useState(() => getStoredMiscIncome());
   const [expenses, setExpenses] = useState(() => getStoredExpenses());
   const [adLedger, setAdLedger] = useState(() => getStoredAdLedger());
   const [proposals, setProposals] = useState(() => getStoredProposals());
@@ -83,6 +126,7 @@ const Dashboard: React.FC = () => {
       setRecurringTemplates(getStoredRecurringTemplates());
       setClients(getStoredClients());
       setCreditNotes(getStoredCreditNotes());
+      setMiscIncome(getStoredMiscIncome());
       setExpenses(getStoredExpenses());
       setAdLedger(getStoredAdLedger());
       setProposals(getStoredProposals());
@@ -98,6 +142,7 @@ const Dashboard: React.FC = () => {
       'recurring_invoices_updated',
       'clients_updated',
       'credit_notes_updated',
+      'misc_income_updated',
       'expenses_updated',
       'ad_ledger_updated',
       'proposals-changed',
@@ -131,12 +176,17 @@ const Dashboard: React.FC = () => {
     return currentMonthExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0) + currentMonthAdSpend;
   }, [currentMonthExpenses, currentMonthAdSpend]);
 
-  // Total collected (Paid + Partially Paid invoices)
+  // Total collected (Paid + Partially Paid invoices + realized Miscellaneous Income)
+  const totalMiscIncome = useMemo(() => {
+    return miscIncome.reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
+  }, [miscIncome]);
+
   const totalPaidRevenue = useMemo(() => {
-    return invoices
+    const invoiceCollected = invoices
       .filter((inv) => inv.status === 'Paid' || inv.status === 'Partially Paid')
       .reduce((sum, inv) => sum + getInvoicePaidAmount(inv), 0);
-  }, [invoices]);
+    return invoiceCollected + totalMiscIncome;
+  }, [invoices, totalMiscIncome]);
 
   const paidCount = useMemo(() => {
     return invoices.filter((inv) => inv.status === 'Paid').length;
@@ -188,10 +238,18 @@ const Dashboard: React.FC = () => {
   const companyPercent = totalAllInvoices > 0 ? Math.round((companyInvoiceTotal / totalAllInvoices) * 100) : 0;
   const personalPercent = totalAllInvoices > 0 ? 100 - companyPercent : 0;
 
-  // Dynamic 6-month trend computed from actual invoices, credit notes, expenses & ad ledger
+  // Dynamic 6-month trend computed from actual invoices, credit notes, misc income, expenses & ad ledger
   const monthlyTrendData = useMemo(() => {
     const now = new Date();
-    const months: { month: string; revenue: number; expenses: number; profit: number }[] = [];
+    const months: {
+      month: string;
+      revenue: number;
+      miscIncome: number;
+      expenses: number;
+      operatingExpenses: number;
+      adSpend: number;
+      profit: number;
+    }[] = [];
     for (let i = 5; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -207,7 +265,10 @@ const Dashboard: React.FC = () => {
       const creditedRev = creditNotes
         .filter((cn) => (cn.date || '').trim().startsWith(ym))
         .reduce((sum, cn) => sum + (Number(cn.amount) || 0), 0);
-      const revenue = Math.max(0, grossRev - creditedRev);
+      const monthMisc = miscIncome
+        .filter((m) => (m.date || '').trim().startsWith(ym))
+        .reduce((sum, m) => sum + (Number(m.amount) || 0), 0);
+      const revenue = Math.max(0, grossRev - creditedRev) + monthMisc;
       const monthExp = expenses
         .filter((exp) => (exp.date || '').trim().startsWith(ym))
         .reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
@@ -218,19 +279,22 @@ const Dashboard: React.FC = () => {
       months.push({
         month: label,
         revenue,
+        miscIncome: monthMisc,
         expenses: totalExp,
+        operatingExpenses: monthExp,
+        adSpend: monthAd,
         profit: revenue - totalExp,
       });
     }
     return months;
-  }, [invoices, creditNotes, expenses, adLedger]);
+  }, [invoices, creditNotes, miscIncome, expenses, adLedger]);
 
   // Credit notes total
   const totalCredited = useMemo(() => {
     return creditNotes.reduce((sum, cn) => sum + cn.amount, 0);
   }, [creditNotes]);
 
-  // Recent 4 invoices sorted chronologically (latest first)
+  // Latest 5 invoices sorted chronologically (latest first)
   const recentInvoices = useMemo(() => {
     return [...invoices]
       .sort((a, b) => {
@@ -238,7 +302,7 @@ const Dashboard: React.FC = () => {
         if (dateDiff !== 0) return dateDiff;
         return compareInvoiceNumbers(b.id, a.id);
       })
-      .slice(0, 4);
+      .slice(0, 5);
   }, [invoices]);
 
   // Proposals & Income Forecasting Pipeline
@@ -297,12 +361,22 @@ const Dashboard: React.FC = () => {
             <div className="text-2xl font-bold text-gray-900">
               ₹{totalPaidRevenue.toLocaleString()}
             </div>
-            <div className="flex items-center gap-1.5 mt-1.5">
+            <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
               <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3" />
                 {paidCount} Settled{partiallyPaidCount > 0 ? ` • ${partiallyPaidCount} Partial` : ''}
               </span>
-              <span className="text-[11px] text-gray-400">Collected</span>
+              {totalMiscIncome > 0 ? (
+                <Link
+                  to="/misc-income"
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                  title="Includes recorded Miscellaneous Income"
+                >
+                  +₹{totalMiscIncome.toLocaleString()} Misc.
+                </Link>
+              ) : (
+                <span className="text-[11px] text-gray-400">Collected</span>
+              )}
             </div>
           </div>
         </div>
@@ -377,10 +451,10 @@ const Dashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* 3. Visual Charts & Business Health (Balanced 2-Column Section) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Revenue & Net Profit Trend Area Chart */}
-        <div className="lg:col-span-2 bg-white p-5 rounded-xl border border-gray-200 shadow-2xs">
+      {/* 3. Visual Charts (Side-by-Side: Revenue & Profit Performance + Expenses Bar Graph) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Left: Revenue & Net Profit Trend Area Chart */}
+        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-sm font-semibold text-gray-900">Revenue & Profit Performance</h3>
@@ -441,137 +515,185 @@ const Dashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Right 1 Col: Billing Entity Split & Cashflow Health */}
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs flex flex-col justify-between space-y-4">
-          <div>
-            <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-              <h3 className="text-sm font-semibold text-gray-900">Billing Entity Distribution</h3>
-              <Building2 className="w-4 h-4 text-gray-400" />
+        {/* Right: Expenses Monthly Bar Graph */}
+        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h3 className="text-sm font-semibold text-gray-900">Expenses Performance</h3>
+              <p className="text-xs text-gray-500 mt-0.5">Monthly operating expenses & ad spends outflow</p>
             </div>
-            <p className="text-xs text-gray-500 mt-1">Breakdown between Company & Personal invoices</p>
-
-            <div className="space-y-4 mt-4">
-              {/* Company Breakdown */}
-              <div className="p-3 bg-blue-50/50 border border-blue-100 rounded-xl">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-blue-900">
-                    Company
-                  </span>
-                  <span className="text-xs font-bold text-blue-700">₹{companyInvoiceTotal.toLocaleString()}</span>
-                </div>
-                <div className="w-full bg-blue-200/60 rounded-full h-1.5 mt-2">
-                  <div className="bg-blue-600 h-1.5 rounded-full" style={{ width: `${companyPercent}%` }}></div>
-                </div>
-                <div className="flex justify-between text-[11px] text-blue-600 mt-1.5 font-medium">
-                  <span>18% GST Applicable</span>
-                  <span>{companyPercent}% of total</span>
-                </div>
-              </div>
-
-              {/* Personal Breakdown */}
-              <div className="p-3 bg-purple-50/50 border border-purple-100 rounded-xl">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-purple-900">
-                    Personal
-                  </span>
-                  <span className="text-xs font-bold text-purple-700">₹{personalInvoiceTotal.toLocaleString()}</span>
-                </div>
-                <div className="w-full bg-purple-200/60 rounded-full h-1.5 mt-2">
-                  <div className="bg-purple-600 h-1.5 rounded-full" style={{ width: `${personalPercent}%` }}></div>
-                </div>
-                <div className="flex justify-between text-[11px] text-purple-600 mt-1.5 font-medium">
-                  <span>Non-GST Invoices</span>
-                  <span>{personalPercent}% of total</span>
-                </div>
-              </div>
-
-              {/* Credit Note Adjustments */}
-              {totalCredited > 0 && (
-                <div className="flex items-center justify-between px-3 py-2 bg-rose-50/50 border border-rose-100 rounded-lg text-xs">
-                  <span className="text-rose-700 font-medium flex items-center gap-1.5">
-                    <FileCheck className="w-3.5 h-3.5 text-rose-500" />
-                    Credit Note Adjustments
-                  </span>
-                  <span className="font-semibold text-rose-700">-₹{totalCredited.toLocaleString()}</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <Link
-            to="/profile"
-            className="w-full py-2 border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-lg text-xs font-semibold text-center transition-colors flex items-center justify-center gap-1.5"
-          >
-            <span>Configure Billing Details</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-      </div>
-
-      {/* 4. Meaningful Bottom Section: Recent Invoices & Upcoming Retainers */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Left: Recent Invoices */}
-        <div className="bg-white rounded-xl border border-gray-200 shadow-2xs overflow-hidden flex flex-col justify-between">
-          <div>
-            <div className="p-4 border-b border-gray-100 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900">Recent Invoices</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Latest generated client billing records</p>
+            <div className="flex items-center gap-3 text-xs">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm bg-rose-500"></span>
+                <span className="text-gray-600 font-medium">Expenses</span>
               </div>
               <Link
-                to="/invoices"
-                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1"
+                to="/expenses"
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5"
               >
-                <span>View all</span>
+                <span>Ledger</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </Link>
             </div>
+          </div>
 
-            <div className="divide-y divide-gray-100">
-              {recentInvoices.map((inv) => (
-                <div key={`${inv.type}-${inv.id}`} className="p-3.5 flex items-center justify-between hover:bg-gray-50/60 transition-colors">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center flex-shrink-0 text-indigo-600">
-                      <FileText className="w-4 h-4" />
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={monthlyTrendData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
+                <YAxis
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={(val) => `₹${val / 1000}k`}
+                  tick={{ fontSize: 11, fill: '#64748b' }}
+                />
+                <Tooltip content={<CustomExpensesTooltip />} />
+                <Bar
+                  dataKey="expenses"
+                  name="Expenses"
+                  fill="#f43f5e"
+                  radius={[5, 5, 0, 0]}
+                  maxBarSize={38}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* 4. Meaningful Bottom Section: Recent Invoices + Billing Entity Distribution & Monthly Retainers */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        {/* Left Column: Latest 5 Recent Invoices + Billing Entity Distribution underneath */}
+        <div className="space-y-6">
+          <div className="bg-white rounded-xl border border-gray-200 shadow-2xs overflow-hidden flex flex-col justify-between">
+            <div>
+              <div className="p-4 border-b border-gray-100 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-900">Recent Invoices</h3>
+                  <p className="text-xs text-gray-500 mt-0.5">Latest 5 generated client billing records</p>
+                </div>
+                <Link
+                  to="/invoices"
+                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1"
+                >
+                  <span>View all</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+
+              <div className="divide-y divide-gray-100">
+                {recentInvoices.map((inv) => (
+                  <div key={`${inv.type}-${inv.id}`} className="p-3.5 flex items-center justify-between hover:bg-gray-50/60 transition-colors">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center flex-shrink-0 text-indigo-600">
+                        <FileText className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-xs text-gray-900">{inv.id}</span>
+                          <span
+                            className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                              inv.type === 'COMPANY'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : 'bg-purple-50 text-purple-700 border border-purple-200'
+                            }`}
+                          >
+                            {inv.type === 'COMPANY' ? 'Company' : 'Personal'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-gray-500 truncate mt-0.5">
+                          {inv.client} • {formatDateDMY(inv.date)}
+                        </div>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-xs text-gray-900">{inv.id}</span>
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                            inv.type === 'COMPANY'
-                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                              : 'bg-purple-50 text-purple-700 border border-purple-200'
-                          }`}
-                        >
-                          {inv.type === 'COMPANY' ? 'Company' : 'Personal'}
-                        </span>
-                      </div>
-                      <div className="text-xs text-gray-500 truncate mt-0.5">
-                        {inv.client} • {formatDateDMY(inv.date)}
-                      </div>
+
+                    <div className="text-right flex-shrink-0 ml-3">
+                      <div className="text-xs font-bold text-gray-900">₹{inv.amount.toLocaleString()}</div>
+                      <span
+                        className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md mt-1 ${
+                          inv.status === 'Paid'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : inv.status === 'Partially Paid'
+                            ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                        }`}
+                      >
+                        {inv.status === 'Partially Paid'
+                          ? `Partial (Bal ₹${getInvoiceBalance(inv).toLocaleString()})`
+                          : inv.status}
+                      </span>
                     </div>
                   </div>
+                ))}
+              </div>
+            </div>
+          </div>
 
-                  <div className="text-right flex-shrink-0 ml-3">
-                    <div className="text-xs font-bold text-gray-900">₹{inv.amount.toLocaleString()}</div>
-                    <span
-                      className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md mt-1 ${
-                        inv.status === 'Paid'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : inv.status === 'Partially Paid'
-                          ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                          : 'bg-amber-50 text-amber-700 border border-amber-200'
-                      }`}
-                    >
-                      {inv.status === 'Partially Paid'
-                        ? `Partial (Bal ₹${getInvoiceBalance(inv).toLocaleString()})`
-                        : inv.status}
+          {/* Billing Entity Distribution (moved under Recent Invoices) */}
+          <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs flex flex-col justify-between space-y-4">
+            <div>
+              <div className="flex items-center justify-between pb-2 border-b border-gray-100">
+                <h3 className="text-sm font-semibold text-gray-900">Billing Entity Distribution</h3>
+                <Building2 className="w-4 h-4 text-gray-400" />
+              </div>
+              <p className="text-xs text-gray-500 mt-1">Breakdown between Company & Personal invoices</p>
+
+              <div className="space-y-4 mt-4">
+                {/* Company Breakdown */}
+                <div className="p-3 bg-blue-50/50 border border-blue-100 rounded-xl">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-blue-900">
+                      Company
                     </span>
+                    <span className="text-xs font-bold text-blue-700">₹{companyInvoiceTotal.toLocaleString()}</span>
+                  </div>
+                  <div className="w-full bg-blue-200/60 rounded-full h-1.5 mt-2">
+                    <div className="bg-blue-600 h-1.5 rounded-full" style={{ width: `${companyPercent}%` }}></div>
+                  </div>
+                  <div className="flex justify-between text-[11px] text-blue-600 mt-1.5 font-medium">
+                    <span>18% GST Applicable</span>
+                    <span>{companyPercent}% of total</span>
                   </div>
                 </div>
-              ))}
+
+                {/* Personal Breakdown */}
+                <div className="p-3 bg-purple-50/50 border border-purple-100 rounded-xl">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-purple-900">
+                      Personal
+                    </span>
+                    <span className="text-xs font-bold text-purple-700">₹{personalInvoiceTotal.toLocaleString()}</span>
+                  </div>
+                  <div className="w-full bg-purple-200/60 rounded-full h-1.5 mt-2">
+                    <div className="bg-purple-600 h-1.5 rounded-full" style={{ width: `${personalPercent}%` }}></div>
+                  </div>
+                  <div className="flex justify-between text-[11px] text-purple-600 mt-1.5 font-medium">
+                    <span>Non-GST Invoices</span>
+                    <span>{personalPercent}% of total</span>
+                  </div>
+                </div>
+
+                {/* Credit Note Adjustments */}
+                {totalCredited > 0 && (
+                  <div className="flex items-center justify-between px-3 py-2 bg-rose-50/50 border border-rose-100 rounded-lg text-xs">
+                    <span className="text-rose-700 font-medium flex items-center gap-1.5">
+                      <FileCheck className="w-3.5 h-3.5 text-rose-500" />
+                      Credit Note Adjustments
+                    </span>
+                    <span className="font-semibold text-rose-700">-₹{totalCredited.toLocaleString()}</span>
+                  </div>
+                )}
+              </div>
             </div>
+
+            <Link
+              to="/profile"
+              className="w-full py-2 border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-lg text-xs font-semibold text-center transition-colors flex items-center justify-center gap-1.5"
+            >
+              <span>Configure Billing Details</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
         </div>
 

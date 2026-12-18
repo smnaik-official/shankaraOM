@@ -168,6 +168,8 @@ app.get('/api/sync/all', requireDb, async (req, res) => {
       'invoices',
       'recurring_templates',
       'credit_notes',
+      'misc_income',
+      'misc_income_categories',
       'clients',
       'expenses',
       'recurring_expense_templates',

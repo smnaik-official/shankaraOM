@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ArrowLeft, Plus, Trash2, Repeat, CheckCircle2, Zap } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { getStoredClients, Client } from './ClientList';
-import { formatDateDMY } from '../utils/date';
+import { formatDateDMY, formatISODateLocal } from '../utils/date';
 import { isKarnatakaLocation, calculateTaxes } from '../utils/gst';
 import {
   Invoice,
@@ -25,7 +25,7 @@ const InvoiceForm: React.FC = () => {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [type, setType] = useState<'COMPANY' | 'PERSONAL'>(initialTypeParam);
   const [selectedClient, setSelectedClient] = useState<string>('');
-  const initialDate = new Date().toISOString().slice(0, 10);
+  const initialDate = formatISODateLocal(new Date());
   const [invoiceDate, setInvoiceDate] = useState<string>(initialDate);
   const [invoiceNumber, setInvoiceNumber] = useState<string>(() =>
     getNextInvoiceNumber(getStoredInvoices(), initialDate, initialTypeParam)

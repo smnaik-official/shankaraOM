@@ -25,12 +25,14 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  Receipt,
 } from 'lucide-react';
 import { PDFDownloadLink } from '@react-pdf/renderer';
 import { InvoicePDF } from './InvoicePDF';
 import { CreditNotePDF } from './CreditNotePDF';
+import { GstOutwardsModal } from './GstOutwardsModal';
 import { getStoredClients } from './ClientList';
-import { formatDateDMY } from '../utils/date';
+import { formatDateDMY, formatISODateLocal } from '../utils/date';
 import { isKarnatakaLocation, calculateTaxes } from '../utils/gst';
 import {
   getRecurringScheduleStatus,
@@ -75,6 +77,7 @@ const InvoiceList: React.FC = () => {
     getStoredRecurringTemplates()
   );
   const [creditNotes, setCreditNotes] = useState<CreditNote[]>(() => getStoredCreditNotes());
+  const [isGstOutwardsOpen, setIsGstOutwardsOpen] = useState(false);
 
   // Filters & sorting for ledger
   const [searchQuery, setSearchQuery] = useState('');
@@ -272,7 +275,8 @@ const InvoiceList: React.FC = () => {
   const recurringStatusMap = useMemo(() => {
     const map = new Map<string, Invoice>();
     invoices.forEach((inv) => {
-      if (inv.recurringTemplateId && inv.status !== 'Cancelled' && inv.date.startsWith(targetMonth)) {
+      const cycleDate = inv.billingPeriod || inv.date;
+      if (inv.recurringTemplateId && inv.status !== 'Cancelled' && (cycleDate || '').startsWith(targetMonth)) {
         map.set(inv.recurringTemplateId, inv);
       }
     });
@@ -284,7 +288,7 @@ const InvoiceList: React.FC = () => {
     recurringTemplates.forEach((template) => {
       const historyDates = invoices
         .filter((inv) => inv.recurringTemplateId === template.id && inv.status !== 'Cancelled')
-        .map((inv) => inv.date);
+        .map((inv) => (inv.billingPeriod ? `${inv.billingPeriod}-01` : inv.date));
       map.set(template.id, getRecurringScheduleStatus(template, historyDates, targetMonth));
     });
     return map;
@@ -318,18 +322,19 @@ const InvoiceList: React.FC = () => {
     };
   }, [recurringTemplates, recurringStatusMap, recurringScheduleMap]);
 
-  // Generate single invoice from recurring template for targetMonth
+  // Generate single invoice from recurring template for targetMonth (uses current date as invoice date)
   const handleGenerateSingle = (template: RecurringInvoiceTemplate) => {
     if (recurringStatusMap.has(template.id)) {
       showToast(`Invoice already generated for ${template.clientName} in ${targetMonthLabel}`);
       return;
     }
 
+    const currentDateStr = formatISODateLocal(new Date());
     const [y, m] = targetMonth.split('-').map(Number);
     const day = Math.min(template.dayOfMonth || 1, 28);
-    const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const scheduleAnchorStr = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
-    const newId = getNextInvoiceNumber(invoices, dateStr, template.type);
+    const newId = getNextInvoiceNumber(invoices, currentDateStr, template.type);
 
     const matchedClient = clients.find((c) => c.name.toLowerCase() === template.clientName.toLowerCase());
     const isInterState = template.isInterState !== undefined 
@@ -341,7 +346,7 @@ const InvoiceList: React.FC = () => {
       id: newId,
       client: template.clientName,
       clientId: template.clientId,
-      date: dateStr,
+      date: currentDateStr,
       type: template.type,
       items: template.items,
       subtotal: template.subtotal,
@@ -354,6 +359,7 @@ const InvoiceList: React.FC = () => {
       status: 'Pending',
       paidAmount: 0,
       recurringTemplateId: template.id,
+      billingPeriod: targetMonth,
       notes: template.notes || `Generated from recurring retainer for ${targetMonthLabel}`,
     };
 
@@ -361,18 +367,22 @@ const InvoiceList: React.FC = () => {
     setInvoices(updated);
     saveStoredInvoices(updated);
 
-    // Advance nextBillingDate on template so Quarterly/Yearly schedules move to next cycle cleanly
-    const nextDate = computeNextBillingDateAfterGeneration(dateStr, template.frequency, template.dayOfMonth);
+    // Advance nextBillingDate anchored on schedule cycle so Quarterly/Yearly schedules stay aligned
+    const nextDate = computeNextBillingDateAfterGeneration(
+      scheduleAnchorStr,
+      template.frequency,
+      template.dayOfMonth
+    );
     const updatedTemplates = recurringTemplates.map((t) =>
       t.id === template.id ? { ...t, nextBillingDate: nextDate } : t
     );
     setRecurringTemplates(updatedTemplates);
     saveStoredRecurringTemplates(updatedTemplates);
 
-    showToast(`Invoice ${newId} generated for ${template.clientName}`);
+    showToast(`Invoice ${newId} generated for ${template.clientName} (Dated ${formatDateDMY(currentDateStr)})`);
   };
 
-  // 1-Click Generate All Pending for Target Month (only templates actually due in targetMonth)
+  // 1-Click Generate All Pending for Target Month (uses current date as invoice date)
   const handleGenerateAllPending = () => {
     const active = recurringTemplates.filter((t) => t.isActive);
     const pendingTemplates = active.filter(
@@ -384,6 +394,7 @@ const InvoiceList: React.FC = () => {
       return;
     }
 
+    const currentDateStr = formatISODateLocal(new Date());
     const [y, m] = targetMonth.split('-').map(Number);
 
     let currentInvoiceList = [...invoices];
@@ -392,8 +403,8 @@ const InvoiceList: React.FC = () => {
 
     pendingTemplates.forEach((t) => {
       const day = Math.min(t.dayOfMonth || 1, 28);
-      const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const newId = getNextInvoiceNumber(currentInvoiceList, dateStr, t.type);
+      const scheduleAnchorStr = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const newId = getNextInvoiceNumber(currentInvoiceList, currentDateStr, t.type);
 
       const matchedClient = clients.find((c) => c.name.toLowerCase() === t.clientName.toLowerCase());
       const isInterState = t.isInterState !== undefined 
@@ -405,7 +416,7 @@ const InvoiceList: React.FC = () => {
         id: newId,
         client: t.clientName,
         clientId: t.clientId,
-        date: dateStr,
+        date: currentDateStr,
         type: t.type,
         items: t.items,
         subtotal: t.subtotal,
@@ -418,6 +429,7 @@ const InvoiceList: React.FC = () => {
         status: 'Pending',
         paidAmount: 0,
         recurringTemplateId: t.id,
+        billingPeriod: targetMonth,
         notes: t.notes || `Generated from recurring retainer for ${targetMonthLabel}`,
       };
 
@@ -425,7 +437,7 @@ const InvoiceList: React.FC = () => {
       generatedIds.push(newId);
       generatedNextDates.set(
         t.id,
-        computeNextBillingDateAfterGeneration(dateStr, t.frequency, t.dayOfMonth)
+        computeNextBillingDateAfterGeneration(scheduleAnchorStr, t.frequency, t.dayOfMonth)
       );
     });
 
@@ -1108,6 +1120,17 @@ const InvoiceList: React.FC = () => {
             )}
           </div>
 
+          {/* GST Outwards Tracker Window Button */}
+          <button
+            type="button"
+            onClick={() => setIsGstOutwardsOpen(true)}
+            className="bg-white border border-indigo-200 hover:border-indigo-400 hover:bg-indigo-50/70 text-indigo-700 px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+            title="View monthly Outward GST Liability on Company Account invoices"
+          >
+            <Receipt className="w-4 h-4 text-indigo-600" />
+            <span>GST Outwards</span>
+          </button>
+
           {/* Action Button */}
           {activeTab === 'recurring' ? (
             <button
@@ -1152,7 +1175,14 @@ const InvoiceList: React.FC = () => {
               <span className="font-semibold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-full">
                 {summaryMetrics.companyCount} {summaryMetrics.companyCount === 1 ? 'Invoice' : 'Invoices'}
               </span>
-              <span className="text-gray-400">18% GST Registered</span>
+              <button
+                type="button"
+                onClick={() => setIsGstOutwardsOpen(true)}
+                className="text-indigo-600 hover:text-indigo-800 hover:underline font-medium cursor-pointer"
+                title="Open monthly Company Outward GST Register"
+              >
+                View GST Outwards →
+              </button>
             </div>
           </div>
         </div>
@@ -3363,6 +3393,16 @@ const InvoiceList: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Company GST Outwards Tracker Window */}
+      <GstOutwardsModal
+        isOpen={isGstOutwardsOpen}
+        onClose={() => setIsGstOutwardsOpen(false)}
+        invoices={invoices}
+        creditNotes={creditNotes}
+        clients={clients}
+        initialMonth={selectedMonth}
+      />
     </div>
   );
 };

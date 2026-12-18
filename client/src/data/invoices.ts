@@ -31,6 +31,7 @@ export interface Invoice {
   type: 'COMPANY' | 'PERSONAL';
   items: InvoiceLineItem[];
   recurringTemplateId?: string;
+  billingPeriod?: string; // Scheduled YYYY-MM cycle for recurring retainers (invoice date stays actual issue date)
   notes?: string;
 }
 

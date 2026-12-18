@@ -154,6 +154,8 @@ export const COLLECTION_KEYS: Record<string, string> = {
   invoices: 'invoice_admin_invoices',
   recurring_templates: 'invoice_admin_recurring_invoices',
   credit_notes: 'invoice_admin_credit_notes',
+  misc_income: 'shankara_misc_income_data',
+  misc_income_categories: 'shankara_misc_income_categories',
   clients: 'invoice_admin_clients',
   expenses: 'shankara_expenses_data',
   recurring_expense_templates: 'shankara_recurring_expense_templates',
@@ -172,6 +174,8 @@ export const COLLECTION_EVENTS: Record<string, string> = {
   invoices: 'invoices_updated',
   recurring_templates: 'recurring_invoices_updated',
   credit_notes: 'credit_notes_updated',
+  misc_income: 'misc_income_updated',
+  misc_income_categories: 'misc_income_categories_updated',
   clients: 'clients_updated',
   expenses: 'expenses_updated',
   recurring_expense_templates: 'expense_templates_updated',
@@ -236,7 +240,11 @@ export async function initializeCloudSync(): Promise<void> {
           continue;
         }
 
-        if (collection === 'expense_categories' || collection === 'subscription_categories') {
+        if (
+          collection === 'expense_categories' ||
+          collection === 'subscription_categories' ||
+          collection === 'misc_income_categories'
+        ) {
           if (Array.isArray(remoteItems) && remoteItems.length > 0) {
             const names = Array.from(
               new Set(
@@ -257,7 +265,12 @@ export async function initializeCloudSync(): Promise<void> {
               if (localRaw) {
                 const parsed = JSON.parse(localRaw);
                 if (Array.isArray(parsed) && parsed.length > 0) {
-                  const prefix = collection === 'expense_categories' ? 'exp-cat' : 'sub-cat';
+                  const prefix =
+                    collection === 'expense_categories'
+                      ? 'exp-cat'
+                      : collection === 'misc_income_categories'
+                        ? 'misc-inc-cat'
+                        : 'sub-cat';
                   const docs = parsed
                     .map((item: any) => (typeof item === 'string' ? item.trim() : String(item?.name || '').trim()))
                     .filter(Boolean)

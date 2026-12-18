@@ -96,7 +96,7 @@ export const getActiveNotifications = (targetMonth: string = getYearMonthStr()):
     .forEach((template) => {
       const templateInvoiceDates = invoices
         .filter((inv) => inv.recurringTemplateId === template.id && inv.status !== 'Cancelled')
-        .map((inv) => inv.date);
+        .map((inv) => (inv.billingPeriod ? `${inv.billingPeriod}-01` : inv.date));
 
       const schedule = getRecurringScheduleStatus(template, templateInvoiceDates, targetMonth);
 

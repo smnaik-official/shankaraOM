@@ -4,6 +4,7 @@ import Layout from './layouts/Layout';
 import Dashboard from './components/Dashboard';
 import InvoiceList from './components/InvoiceList';
 import InvoiceForm from './components/InvoiceForm';
+import MiscIncome from './components/MiscIncome';
 import Reports from './components/Reports';
 import ClientList from './components/ClientList';
 import Expenses from './components/Expenses';
@@ -37,6 +38,7 @@ function App() {
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="invoices" element={<InvoiceList />} />
             <Route path="invoices/new" element={<InvoiceForm />} />
+            <Route path="misc-income" element={<MiscIncome />} />
             <Route path="prospects" element={<ProposalsList />} />
             <Route path="proposals" element={<Navigate to="/prospects" replace />} />
             <Route path="quotations" element={<Quotations />} />
