@@ -40,7 +40,7 @@ import { getStoredMiscIncome } from '../data/miscIncome';
 import { getStoredAdLedger } from './AdLedger';
 import { getStoredClients } from './ClientList';
 import { getStoredProposals, calculatePipelineMetrics } from '../data/proposals';
-import { formatDateDMY } from '../utils/date';
+import { formatDateDMY, getFinancialYearStart, getFinancialYearLabel } from '../utils/date';
 import { syncIfStale } from '../services/api';
 
 const CustomChartTooltip = ({ active, payload, label }: any) => {
@@ -238,9 +238,18 @@ const Dashboard: React.FC = () => {
   const companyPercent = totalAllInvoices > 0 ? Math.round((companyInvoiceTotal / totalAllInvoices) * 100) : 0;
   const personalPercent = totalAllInvoices > 0 ? 100 - companyPercent : 0;
 
-  // Dynamic 6-month trend computed from actual invoices, credit notes, misc income, expenses & ad ledger
+  // Current Financial Year trend (Apr of current FY .. current/latest active month of current FY)
+  const currentFyStart = getFinancialYearStart(new Date());
+  const currentFyLabel = getFinancialYearLabel(currentFyStart);
+
   const monthlyTrendData = useMemo(() => {
     const now = new Date();
+    const fyStartMonth = new Date(currentFyStart, 3, 1); // April of current FY
+    const fyEndMonthCap = new Date(currentFyStart + 1, 2, 1); // March of current FY
+    let endMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    if (endMonth < fyStartMonth) endMonth = fyStartMonth;
+    if (endMonth > fyEndMonthCap) endMonth = fyEndMonthCap;
+
     const months: {
       month: string;
       revenue: number;
@@ -250,8 +259,13 @@ const Dashboard: React.FC = () => {
       adSpend: number;
       profit: number;
     }[] = [];
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+
+    for (
+      let cursor = new Date(fyStartMonth.getFullYear(), fyStartMonth.getMonth(), 1);
+      cursor <= endMonth;
+      cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1)
+    ) {
+      const d = cursor;
       const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       const label = `${d.toLocaleDateString('en-US', { month: 'short' })} ${String(d.getFullYear()).slice(-2)}`;
       const grossRev = invoices
@@ -287,7 +301,7 @@ const Dashboard: React.FC = () => {
       });
     }
     return months;
-  }, [invoices, creditNotes, miscIncome, expenses, adLedger]);
+  }, [invoices, creditNotes, miscIncome, expenses, adLedger, currentFyStart]);
 
   // Credit notes total
   const totalCredited = useMemo(() => {
@@ -451,14 +465,16 @@ const Dashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* 3. Visual Charts (Side-by-Side: Revenue & Profit Performance + Expenses Bar Graph) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Left: Revenue & Net Profit Trend Area Chart */}
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs">
-          <div className="flex items-center justify-between mb-4">
+      {/* 3. Visual Charts (70% Revenue & Profit Performance + 30% Horizontal Expenses Bar Graph, Current FY) */}
+      <div className="grid grid-cols-1 lg:grid-cols-10 gap-6">
+        {/* 70% Left: Revenue & Net Profit Trend Area Chart */}
+        <div className="lg:col-span-7 bg-white p-5 rounded-xl border border-gray-200 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="text-sm font-semibold text-gray-900">Revenue & Profit Performance</h3>
-              <p className="text-xs text-gray-500 mt-0.5">Monthly gross revenue vs. operating net profit</p>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Monthly gross revenue vs. operating net profit ({currentFyLabel})
+              </p>
             </div>
             <div className="flex items-center gap-4 text-xs">
               <div className="flex items-center gap-1.5">
@@ -472,7 +488,7 @@ const Dashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="h-64">
+          <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={monthlyTrendData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                 <defs>
@@ -490,7 +506,9 @@ const Dashboard: React.FC = () => {
                 <YAxis
                   tickLine={false}
                   axisLine={false}
-                  tickFormatter={(val) => `₹${val / 1000}k`}
+                  tickFormatter={(val) =>
+                    Math.abs(val) >= 100000 ? `₹${(val / 100000).toFixed(1)}L` : `₹${Math.round(val / 1000)}k`
+                  }
                   tick={{ fontSize: 11, fill: '#64748b' }}
                 />
                 <Tooltip content={<CustomChartTooltip />} />
@@ -515,37 +533,46 @@ const Dashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Expenses Monthly Bar Graph */}
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs">
+        {/* 30% Right: Horizontal Expenses Bar Graph */}
+        <div className="lg:col-span-3 bg-white p-5 rounded-xl border border-gray-200 shadow-2xs">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-sm font-semibold text-gray-900">Expenses Performance</h3>
-              <p className="text-xs text-gray-500 mt-0.5">Monthly operating expenses & ad spends outflow</p>
+              <h3 className="text-sm font-semibold text-gray-900">Expenses</h3>
+              <p className="text-xs text-gray-500 mt-0.5">Monthly outflow ({currentFyLabel})</p>
             </div>
-            <div className="flex items-center gap-3 text-xs">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-rose-500"></span>
-                <span className="text-gray-600 font-medium">Expenses</span>
-              </div>
-              <Link
-                to="/expenses"
-                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5"
-              >
-                <span>Ledger</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
+            <Link
+              to="/expenses"
+              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5"
+            >
+              <span>Ledger</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
 
-          <div className="h-64">
+          <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={monthlyTrendData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis
+              <BarChart
+                data={monthlyTrendData}
+                layout="vertical"
+                margin={{ top: 4, right: 14, left: 0, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
+                <XAxis
+                  type="number"
                   tickLine={false}
                   axisLine={false}
-                  tickFormatter={(val) => `₹${val / 1000}k`}
+                  tickCount={4}
+                  tickFormatter={(val) =>
+                    val >= 100000 ? `₹${(val / 100000).toFixed(1)}L` : `₹${Math.round(val / 1000)}k`
+                  }
+                  tick={{ fontSize: 10, fill: '#64748b' }}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="month"
+                  width={46}
+                  tickLine={false}
+                  axisLine={false}
                   tick={{ fontSize: 11, fill: '#64748b' }}
                 />
                 <Tooltip content={<CustomExpensesTooltip />} />
@@ -553,8 +580,8 @@ const Dashboard: React.FC = () => {
                   dataKey="expenses"
                   name="Expenses"
                   fill="#f43f5e"
-                  radius={[5, 5, 0, 0]}
-                  maxBarSize={38}
+                  radius={[0, 5, 5, 0]}
+                  barSize={16}
                 />
               </BarChart>
             </ResponsiveContainer>
