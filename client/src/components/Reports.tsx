@@ -748,7 +748,7 @@ const Reports: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header & Controls */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-2 border-b border-gray-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-gray-200">
         <div>
           <h1 className="text-2xl font-heading font-bold text-gray-900">Financial Reports & Business Analysis</h1>
           <div className="flex items-center gap-2 mt-1 text-sm text-gray-500">
@@ -758,30 +758,14 @@ const Reports: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Time range selector button bar */}
-          <div className="hidden lg:flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 text-xs font-medium">
-            {timeRangeOptions.map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() => setTimeRange(opt.id)}
-                className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap ${
-                  timeRange === opt.id
-                    ? 'bg-white text-indigo-600 shadow-sm font-semibold'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Compact / Mobile Dropdown */}
-          <div className="lg:hidden flex items-center gap-1.5 bg-gray-100 p-1 rounded-lg border border-gray-200">
-            <span className="text-xs font-medium text-gray-500 pl-1.5">Period:</span>
+          {/* Period Filter Dropdown */}
+          <div className="flex items-center gap-2 bg-white border border-gray-300 rounded-lg px-3 py-1.5 shadow-2xs hover:border-gray-400 transition-colors">
+            <Calendar className="w-3.5 h-3.5 text-indigo-600 flex-shrink-0" />
+            <span className="text-xs font-semibold text-gray-600 whitespace-nowrap">Filter Period:</span>
             <select
               value={timeRange}
               onChange={(e) => setTimeRange(e.target.value as TimeRangeOption)}
-              className="bg-white border-0 text-gray-800 text-xs font-semibold rounded-md px-2.5 py-1 shadow-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+              className="bg-transparent text-gray-800 text-xs font-semibold pr-1 focus:outline-none cursor-pointer"
             >
               {timeRangeOptions.map((opt) => (
                 <option key={opt.id} value={opt.id}>
