@@ -161,84 +161,7 @@ const Dashboard: React.FC = () => {
 
   const currentYm = new Date().toISOString().slice(0, 7);
 
-  // Total Expenses for Current Month (including Ad Ledger spends)
-  const currentMonthExpenses = useMemo(() => {
-    return expenses.filter((e) => (e.date || '').trim().startsWith(currentYm));
-  }, [expenses, currentYm]);
-
-  const currentMonthAdSpend = useMemo(() => {
-    return adLedger
-      .filter((ad) => ad.type === 'Spend' && (ad.date || '').trim().startsWith(currentYm))
-      .reduce((sum, ad) => sum + (Number(ad.amount) || 0), 0);
-  }, [adLedger, currentYm]);
-
-  const totalExpenseThisMonth = useMemo(() => {
-    return currentMonthExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0) + currentMonthAdSpend;
-  }, [currentMonthExpenses, currentMonthAdSpend]);
-
-  // Total collected (Paid + Partially Paid invoices + realized Miscellaneous Income)
-  const totalMiscIncome = useMemo(() => {
-    return miscIncome.reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
-  }, [miscIncome]);
-
-  const totalPaidRevenue = useMemo(() => {
-    const invoiceCollected = invoices
-      .filter((inv) => inv.status === 'Paid' || inv.status === 'Partially Paid')
-      .reduce((sum, inv) => sum + getInvoicePaidAmount(inv), 0);
-    return invoiceCollected + totalMiscIncome;
-  }, [invoices, totalMiscIncome]);
-
-  const paidCount = useMemo(() => {
-    return invoices.filter((inv) => inv.status === 'Paid').length;
-  }, [invoices]);
-
-  const partiallyPaidCount = useMemo(() => {
-    return invoices.filter((inv) => inv.status === 'Partially Paid').length;
-  }, [invoices]);
-
-  // Outstanding Receivables (Pending / Overdue / Partially Paid remaining balances)
-  const totalPendingReceivables = useMemo(() => {
-    return invoices
-      .filter(isUnpaidInvoice)
-      .reduce((sum, inv) => sum + getInvoiceBalance(inv, creditNotes), 0);
-  }, [invoices, creditNotes]);
-
-  const pendingCount = useMemo(() => {
-    return invoices.filter(isUnpaidInvoice).length;
-  }, [invoices]);
-
-  const activeClientsCount = useMemo(() => {
-    return clients.filter((c) => c.isActive !== false).length;
-  }, [clients]);
-
-  // Billing Entity Split (Company vs Personal, excluding Cancelled & Draft)
-  const companyInvoiceTotal = useMemo(() => {
-    return invoices
-      .filter(
-        (inv) =>
-          inv.status !== 'Cancelled' &&
-          inv.status !== 'Draft' &&
-          (inv.type || 'COMPANY') === 'COMPANY'
-      )
-      .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
-  }, [invoices]);
-
-  const personalInvoiceTotal = useMemo(() => {
-    return invoices
-      .filter(
-        (inv) =>
-          inv.status !== 'Cancelled' &&
-          inv.status !== 'Draft' &&
-          inv.type === 'PERSONAL'
-      )
-      .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
-  }, [invoices]);
-
-  const totalAllInvoices = companyInvoiceTotal + personalInvoiceTotal;
-  const companyPercent = totalAllInvoices > 0 ? Math.round((companyInvoiceTotal / totalAllInvoices) * 100) : 0;
-  const personalPercent = totalAllInvoices > 0 ? 100 - companyPercent : 0;
-
-  // Financial year & chart time range filter
+  // Financial year & Dashboard period filter (applies to KPI cards & charts)
   type ChartTimeRange = '3M' | '6M' | '9M' | '12M' | 'THIS_FY' | 'LAST_FY';
   const [chartTimeRange, setChartTimeRange] = useState<ChartTimeRange>('THIS_FY');
 
@@ -247,17 +170,18 @@ const Dashboard: React.FC = () => {
   const currentFyLabel = getFinancialYearLabel(currentFyStart);
   const lastFyLabel = getFinancialYearLabel(lastFyStart);
 
-  const chartRangeOptions: { id: ChartTimeRange; label: string }[] = [
-    { id: '3M', label: 'Last 3 Months' },
-    { id: '6M', label: 'Last 6 Months' },
-    { id: '9M', label: 'Last 9 Months' },
-    { id: '12M', label: 'Last 1 Year' },
-    { id: 'THIS_FY', label: `This FY (${currentFyLabel})` },
-    { id: 'LAST_FY', label: `Last FY (${lastFyLabel})` },
+  const chartRangeOptions: { id: ChartTimeRange; label: string; shortLabel: string }[] = [
+    { id: 'THIS_FY', label: `This FY (${currentFyLabel})`, shortLabel: currentFyLabel },
+    { id: 'LAST_FY', label: `Last FY (${lastFyLabel})`, shortLabel: lastFyLabel },
+    { id: '3M', label: 'Last 3 Months', shortLabel: 'Last 3M' },
+    { id: '6M', label: 'Last 6 Months', shortLabel: 'Last 6M' },
+    { id: '9M', label: 'Last 9 Months', shortLabel: 'Last 9M' },
+    { id: '12M', label: 'Last 1 Year', shortLabel: 'Last 12M' },
   ];
 
-  const activeRangeLabel =
-    chartRangeOptions.find((opt) => opt.id === chartTimeRange)?.label || currentFyLabel;
+  const activeRangeConfig =
+    chartRangeOptions.find((opt) => opt.id === chartTimeRange) || chartRangeOptions[0];
+  const activeRangeLabel = activeRangeConfig.label;
 
   const fullMonthlyHistory = useMemo(() => {
     const now = new Date();
@@ -339,6 +263,100 @@ const Dashboard: React.FC = () => {
     }
   }, [fullMonthlyHistory, chartTimeRange, currentFyStart, lastFyStart]);
 
+  const activePeriodMonths = useMemo(() => {
+    return new Set(monthlyTrendData.map((m) => m.ym));
+  }, [monthlyTrendData]);
+
+  // Total Expenses for Selected Period (including Ad Ledger spends)
+  const periodExpenses = useMemo(() => {
+    return expenses.filter((e) => activePeriodMonths.has((e.date || '').trim().slice(0, 7)));
+  }, [expenses, activePeriodMonths]);
+
+  const periodAdSpend = useMemo(() => {
+    return adLedger
+      .filter(
+        (ad) =>
+          ad.type === 'Spend' && activePeriodMonths.has((ad.date || '').trim().slice(0, 7))
+      )
+      .reduce((sum, ad) => sum + (Number(ad.amount) || 0), 0);
+  }, [adLedger, activePeriodMonths]);
+
+  const totalExpenseInPeriod = useMemo(() => {
+    return (
+      periodExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0) + periodAdSpend
+    );
+  }, [periodExpenses, periodAdSpend]);
+
+  // Total collected for Selected Period (Paid + Partially Paid invoices + realized Miscellaneous Income)
+  const periodMiscIncome = useMemo(() => {
+    return miscIncome
+      .filter((entry) => activePeriodMonths.has((entry.date || '').trim().slice(0, 7)))
+      .reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
+  }, [miscIncome, activePeriodMonths]);
+
+  const periodInvoices = useMemo(() => {
+    return invoices.filter((inv) =>
+      activePeriodMonths.has((inv.date || '').trim().slice(0, 7))
+    );
+  }, [invoices, activePeriodMonths]);
+
+  const totalPaidRevenue = useMemo(() => {
+    const invoiceCollected = periodInvoices
+      .filter((inv) => inv.status === 'Paid' || inv.status === 'Partially Paid')
+      .reduce((sum, inv) => sum + getInvoicePaidAmount(inv), 0);
+    return invoiceCollected + periodMiscIncome;
+  }, [periodInvoices, periodMiscIncome]);
+
+  const paidCount = useMemo(() => {
+    return periodInvoices.filter((inv) => inv.status === 'Paid').length;
+  }, [periodInvoices]);
+
+  const partiallyPaidCount = useMemo(() => {
+    return periodInvoices.filter((inv) => inv.status === 'Partially Paid').length;
+  }, [periodInvoices]);
+
+  // Outstanding Receivables for Selected Period (Pending / Overdue / Partially Paid remaining balances)
+  const totalPendingReceivables = useMemo(() => {
+    return periodInvoices
+      .filter(isUnpaidInvoice)
+      .reduce((sum, inv) => sum + getInvoiceBalance(inv, creditNotes), 0);
+  }, [periodInvoices, creditNotes]);
+
+  const pendingCount = useMemo(() => {
+    return periodInvoices.filter(isUnpaidInvoice).length;
+  }, [periodInvoices]);
+
+  const activeClientsCount = useMemo(() => {
+    return clients.filter((c) => c.isActive !== false).length;
+  }, [clients]);
+
+  // Billing Entity Split (Company vs Personal, excluding Cancelled & Draft)
+  const companyInvoiceTotal = useMemo(() => {
+    return invoices
+      .filter(
+        (inv) =>
+          inv.status !== 'Cancelled' &&
+          inv.status !== 'Draft' &&
+          (inv.type || 'COMPANY') === 'COMPANY'
+      )
+      .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+  }, [invoices]);
+
+  const personalInvoiceTotal = useMemo(() => {
+    return invoices
+      .filter(
+        (inv) =>
+          inv.status !== 'Cancelled' &&
+          inv.status !== 'Draft' &&
+          inv.type === 'PERSONAL'
+      )
+      .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+  }, [invoices]);
+
+  const totalAllInvoices = companyInvoiceTotal + personalInvoiceTotal;
+  const companyPercent = totalAllInvoices > 0 ? Math.round((companyInvoiceTotal / totalAllInvoices) * 100) : 0;
+  const personalPercent = totalAllInvoices > 0 ? 100 - companyPercent : 0;
+
   // Credit notes total
   const totalCredited = useMemo(() => {
     return creditNotes.reduce((sum, cn) => sum + cn.amount, 0);
@@ -354,6 +372,25 @@ const Dashboard: React.FC = () => {
       })
       .slice(0, 5);
   }, [invoices]);
+
+  // Active recurring retainers filtered to active templates & active client accounts
+  const activeRecurringTemplates = useMemo(() => {
+    const clientById = new Map<string, (typeof clients)[number]>();
+    const clientByName = new Map<string, (typeof clients)[number]>();
+    clients.forEach((c) => {
+      if (c.id) clientById.set(String(c.id), c);
+      if (c.name) clientByName.set(c.name.trim().toLowerCase(), c);
+    });
+
+    return recurringTemplates.filter((template) => {
+      if (template.isActive === false) return false;
+      const matchedClient =
+        (template.clientId && clientById.get(String(template.clientId))) ||
+        (template.clientName && clientByName.get(template.clientName.trim().toLowerCase()));
+      if (matchedClient && matchedClient.isActive === false) return false;
+      return true;
+    });
+  }, [recurringTemplates, clients]);
 
   // Proposals & Income Forecasting Pipeline
   const proposalMetrics = useMemo(() => calculatePipelineMetrics(proposals, currentYm), [proposals, currentYm]);
@@ -371,7 +408,22 @@ const Dashboard: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2 bg-white border border-gray-300 rounded-lg px-3 py-2 shadow-2xs hover:border-gray-400 transition-colors">
+            <Calendar className="w-3.5 h-3.5 text-indigo-600 flex-shrink-0" />
+            <span className="text-xs font-semibold text-gray-600 whitespace-nowrap">Period:</span>
+            <select
+              value={chartTimeRange}
+              onChange={(e) => setChartTimeRange(e.target.value as ChartTimeRange)}
+              className="bg-transparent text-xs font-semibold text-gray-800 pr-1 focus:outline-none cursor-pointer"
+            >
+              {chartRangeOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <Link
             to="/prospects"
             className="flex items-center gap-1.5 px-3.5 py-2 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg text-xs font-semibold shadow-2xs transition-colors"
@@ -416,16 +468,16 @@ const Dashboard: React.FC = () => {
                 <CheckCircle2 className="w-3 h-3" />
                 {paidCount} Settled{partiallyPaidCount > 0 ? ` • ${partiallyPaidCount} Partial` : ''}
               </span>
-              {totalMiscIncome > 0 ? (
+              {periodMiscIncome > 0 ? (
                 <Link
                   to="/misc-income"
                   className="text-[11px] font-semibold text-emerald-700 hover:underline"
-                  title="Includes recorded Miscellaneous Income"
+                  title="Includes recorded Miscellaneous Income in selected period"
                 >
-                  +₹{totalMiscIncome.toLocaleString()} Misc.
+                  +₹{periodMiscIncome.toLocaleString()} Misc.
                 </Link>
               ) : (
-                <span className="text-[11px] text-gray-400">Collected</span>
+                <span className="text-[11px] text-gray-400">{activeRangeConfig.shortLabel}</span>
               )}
             </div>
           </div>
@@ -466,7 +518,7 @@ const Dashboard: React.FC = () => {
           </div>
           <div className="mt-3">
             <div className="text-2xl font-bold text-gray-900">
-              ₹{totalExpenseThisMonth.toLocaleString()}
+              ₹{totalExpenseInPeriod.toLocaleString()}
             </div>
             <div className="flex items-center gap-1.5 mt-1.5">
               <Link
@@ -474,9 +526,9 @@ const Dashboard: React.FC = () => {
                 className="text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-100 px-2 py-0.5 rounded-full transition-colors"
                 title="View Operating Expenses Ledger"
               >
-                {currentMonthExpenses.length} Recorded
+                {periodExpenses.length} Recorded
               </Link>
-              <span className="text-[11px] text-gray-400">This Month</span>
+              <span className="text-[11px] text-gray-400">{activeRangeConfig.shortLabel}</span>
             </div>
           </div>
         </div>
@@ -501,33 +553,8 @@ const Dashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* 3. Visual Charts (55% Revenue & Profit Performance + 45% Horizontal Expenses Bar Graph with Period Filter) */}
-      <div className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs text-gray-500 font-medium">
-            <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Showing charts for: <strong className="text-gray-800">{activeRangeLabel}</strong></span>
-          </div>
-
-          <div className="flex flex-wrap items-center bg-gray-100 p-1 rounded-lg border border-gray-200 text-xs font-medium">
-            {chartRangeOptions.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setChartTimeRange(opt.id)}
-                className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  chartTimeRange === opt.id
-                    ? 'bg-white text-indigo-600 shadow-2xs font-semibold'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                {opt.id === 'THIS_FY' ? 'This FY' : opt.id === 'LAST_FY' ? 'Last FY' : opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-[55fr_45fr] gap-6">
+      {/* 3. Visual Charts (55% Revenue & Profit Performance + 45% Horizontal Expenses Bar Graph) */}
+      <div className="grid grid-cols-1 lg:grid-cols-[55fr_45fr] gap-6">
           {/* 55% Left: Revenue & Net Profit Trend Area Chart */}
           <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -649,7 +676,6 @@ const Dashboard: React.FC = () => {
             </div>
           </div>
         </div>
-      </div>
 
       {/* 4. Meaningful Bottom Section: Recent Invoices + Billing Entity Distribution & Monthly Retainers */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
@@ -792,7 +818,7 @@ const Dashboard: React.FC = () => {
             <div className="p-4 border-b border-gray-100 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-gray-900">Monthly Retainer Automations</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Pre-configured client billing schedules</p>
+                <p className="text-xs text-gray-500 mt-0.5">Active client billing schedules</p>
               </div>
               <Link
                 to="/invoices?tab=recurring"
@@ -804,7 +830,7 @@ const Dashboard: React.FC = () => {
             </div>
 
             <div className="divide-y divide-gray-100">
-              {recurringTemplates.map((template) => (
+              {activeRecurringTemplates.map((template) => (
                 <div key={template.id} className="p-3.5 flex items-center justify-between hover:bg-gray-50/60 transition-colors">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center flex-shrink-0 text-indigo-600">
@@ -834,10 +860,17 @@ const Dashboard: React.FC = () => {
 
                   <div className="text-right flex-shrink-0 ml-3">
                     <div className="text-xs font-bold text-gray-900">₹{template.total.toLocaleString()}</div>
-                    <div className="text-[10px] text-gray-500 font-medium">Monthly Retainer</div>
+                    <div className="text-[10px] text-gray-500 font-medium">
+                      {template.frequency || 'Monthly'} Retainer
+                    </div>
                   </div>
                 </div>
               ))}
+              {activeRecurringTemplates.length === 0 && (
+                <div className="p-8 text-center text-xs text-gray-400">
+                  No active recurring client retainers found.
+                </div>
+              )}
             </div>
           </div>
         </div>
